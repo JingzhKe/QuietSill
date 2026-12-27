@@ -1,0 +1,377 @@
+import {
+  app,
+  BrowserWindow,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  net,
+  protocol,
+  Tray,
+} from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { FloatingTimerPayload } from '../src/types/workbench';
+import { loadConfig } from './config';
+import { WorkbenchDatabase } from './db/database';
+import { registerIpcHandlers } from './ipc/handlers';
+import { PluginManager } from './plugins/pluginManager';
+import { dndManager } from './services/dndManager';
+import { seedInitialWorkspaceData } from './utils/seedData';
+import { getWorkspacePaths } from './workspace';
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'quietsill-media',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+    },
+  },
+  {
+    scheme: 'quietsill-plugin',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+]);
+
+let mainWindow: BrowserWindow | null = null;
+let floatingWindow: BrowserWindow | null = null;
+let quickCaptureWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let db: WorkbenchDatabase | null = null;
+let isQuitting = false;
+let latestFloatingState: FloatingTimerPayload | null = null;
+
+function resolveIconPath(): string {
+  const candidates = [
+    path.join(process.cwd(), 'public', 'icon.png'),
+    path.join(__dirname, '..', 'public', 'icon.png'),
+    path.join(process.resourcesPath, 'icon.png'),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) ?? candidates[0];
+}
+
+function getRendererEntry(hash = ''): { isDev: boolean; url: string } {
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    return { isDev: true, url: hash ? `${devUrl}#${hash}` : devUrl };
+  }
+  const indexHtml = path.join(__dirname, '..', 'dist', 'index.html');
+  const fileUrl = pathToFileURL(indexHtml).toString();
+  return { isDev: false, url: hash ? `${fileUrl}#${hash}` : fileUrl };
+}
+
+function createMainWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1320,
+    height: 840,
+    minWidth: 980,
+    minHeight: 640,
+    title: 'QuietSill · 静窗专注工作台',
+    icon: resolveIconPath(),
+    backgroundColor: '#f8fafc',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  const entry = getRendererEntry();
+  void win.loadURL(entry.url);
+
+  win.on('close', (e) => {
+    const cfg = loadConfig();
+    if (!isQuitting && cfg.minimizeToTray) {
+      e.preventDefault();
+      win.hide();
+    }
+  });
+
+  win.on('closed', () => {
+    mainWindow = null;
+  });
+
+  return win;
+}
+
+function toggleFloatingTimerWindow(show?: boolean): boolean {
+  const shouldShow = show ?? !(floatingWindow && !floatingWindow.isDestroyed() && floatingWindow.isVisible());
+
+  if (!shouldShow) {
+    if (floatingWindow && !floatingWindow.isDestroyed()) {
+      floatingWindow.hide();
+    }
+    return false;
+  }
+
+  if (!floatingWindow || floatingWindow.isDestroyed()) {
+    floatingWindow = new BrowserWindow({
+      width: 280,
+      height: 118,
+      frame: false,
+      transparent: true,
+      alwaysOnTop: true,
+      resizable: false,
+      skipTaskbar: true,
+      hasShadow: true,
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.cjs'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+      },
+    });
+    const entry = getRendererEntry('/floating-timer');
+    void floatingWindow.loadURL(entry.url);
+    floatingWindow.webContents.once('did-finish-load', () => {
+      if (latestFloatingState && floatingWindow && !floatingWindow.isDestroyed()) {
+        floatingWindow.webContents.send('floating:update', latestFloatingState);
+      }
+    });
+    floatingWindow.on('closed', () => {
+      floatingWindow = null;
+    });
+  } else {
+    floatingWindow.show();
+  }
+  return true;
+}
+
+function toggleQuickCaptureWindow(show?: boolean): boolean {
+  const isVisible = Boolean(
+    quickCaptureWindow && !quickCaptureWindow.isDestroyed() && quickCaptureWindow.isVisible()
+  );
+  const shouldShow = show ?? !isVisible;
+
+  if (!shouldShow) {
+    if (quickCaptureWindow && !quickCaptureWindow.isDestroyed()) {
+      quickCaptureWindow.hide();
+    }
+    return false;
+  }
+
+  if (!quickCaptureWindow || quickCaptureWindow.isDestroyed()) {
+    quickCaptureWindow = new BrowserWindow({
+      width: 560,
+      height: 132,
+      frame: false,
+      transparent: true,
+      alwaysOnTop: true,
+      resizable: false,
+      skipTaskbar: true,
+      center: true,
+      hasShadow: true,
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.cjs'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+      },
+    });
+    const entry = getRendererEntry('/quick-capture');
+    void quickCaptureWindow.loadURL(entry.url);
+    quickCaptureWindow.on('blur', () => {
+      if (quickCaptureWindow && !quickCaptureWindow.isDestroyed()) {
+        quickCaptureWindow.hide();
+      }
+    });
+    quickCaptureWindow.on('closed', () => {
+      quickCaptureWindow = null;
+    });
+  } else {
+    quickCaptureWindow.center();
+    quickCaptureWindow.show();
+    quickCaptureWindow.focus();
+  }
+  return true;
+}
+
+function setupTray(): void {
+  const iconPath = resolveIconPath();
+  const img = fs.existsSync(iconPath)
+    ? nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18 })
+    : nativeImage.createEmpty();
+
+  tray = new Tray(img);
+  tray.setToolTip('QuietSill · 静窗专注工作台');
+  const menu = Menu.buildFromTemplate([
+    {
+      label: '打开 QuietSill 主窗口',
+      click: () => {
+        if (!mainWindow) mainWindow = createMainWindow();
+        mainWindow.show();
+        mainWindow.focus();
+      },
+    },
+    {
+      label: '切换悬浮迷你计时窗',
+      click: () => toggleFloatingTimerWindow(),
+    },
+    {
+      label: '呼出全局闪念胶囊 (Alt+Space)',
+      click: () => toggleQuickCaptureWindow(true),
+    },
+    { type: 'separator' },
+    {
+      label: '退出 QuietSill',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(menu);
+  tray.on('double-click', () => {
+    if (!mainWindow) mainWindow = createMainWindow();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+}
+
+function registerMediaProtocol(pluginManager: PluginManager): void {
+  const paths = getWorkspacePaths();
+  protocol.handle('quietsill-media', (request) => {
+    const url = new URL(request.url);
+    const bucket = url.hostname; // wallpapers | sounds | assets
+    const fileName = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+    const safeName = path.basename(fileName);
+
+    let dir = paths.assetsDir;
+    if (bucket === 'wallpapers') dir = paths.wallpapersDir;
+    else if (bucket === 'sounds') dir = paths.soundsDir;
+
+    const fullPath = path.join(dir, safeName);
+    if (!fs.existsSync(fullPath)) {
+      return new Response('Not Found', { status: 404 });
+    }
+    return net.fetch(pathToFileURL(fullPath).toString(), {
+      headers: request.headers,
+    });
+  });
+
+  protocol.handle('quietsill-plugin', (request) => {
+    try {
+      const url = new URL(request.url);
+      const pluginId = decodeURIComponent(url.hostname);
+      const varsParam = url.searchParams.get('vars');
+      let themeVars: Record<string, string> = {};
+      if (varsParam) {
+        try {
+          themeVars = JSON.parse(varsParam) as Record<string, string>;
+        } catch {}
+      }
+      const html = pluginManager.getEntryHtml(pluginId, themeVars);
+      return new Response(html, {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      });
+    } catch (err) {
+      return new Response(
+        `<!doctype html><html><body style="font-family:sans-serif;padding:24px;color:#ef4444;">插件加载失败：${String(
+          err
+        )}</body></html>`,
+        { status: 404, headers: { 'content-type': 'text/html; charset=utf-8' } }
+      );
+    }
+  });
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(async () => {
+    const paths = getWorkspacePaths();
+    db = new WorkbenchDatabase(paths.dbFile);
+    await db.init();
+    seedInitialWorkspaceData(db);
+    await dndManager.recoverIfNeeded();
+
+    const pluginManager = new PluginManager();
+    pluginManager.ensureBuiltinPlugins();
+
+    registerMediaProtocol(pluginManager);
+    registerIpcHandlers(db, pluginManager, {
+      getMainWindow: () => mainWindow,
+      toggleFloatingTimer: toggleFloatingTimerWindow,
+      toggleQuickCapture: toggleQuickCaptureWindow,
+    });
+
+    ipcMain.on('floating:sync', (_e, payload: FloatingTimerPayload) => {
+      latestFloatingState = payload;
+      if (floatingWindow && !floatingWindow.isDestroyed()) {
+        floatingWindow.webContents.send('floating:update', payload);
+      }
+    });
+
+    ipcMain.on(
+      'floating:action',
+      (_e, action: 'toggle' | 'reset' | 'openMain' | 'close') => {
+        if (action === 'close') {
+          toggleFloatingTimerWindow(false);
+          return;
+        }
+        if (action === 'openMain') {
+          if (!mainWindow) mainWindow = createMainWindow();
+          mainWindow.show();
+          mainWindow.focus();
+          return;
+        }
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('floating:action-forward', action);
+        }
+      }
+    );
+
+    mainWindow = createMainWindow();
+    setupTray();
+
+    // Register Global Quick Capture shortcut (try configured shortcut, fallback to Ctrl+Shift+Space)
+    const desired = loadConfig().quickCaptureShortcut || 'Alt+Space';
+    const registered =
+      globalShortcut.register(desired, () => toggleQuickCaptureWindow()) ||
+      globalShortcut.register('CommandOrControl+Shift+Space', () => toggleQuickCaptureWindow());
+    if (!registered) {
+      console.warn('[shortcut] Could not register quick capture shortcut');
+    }
+  });
+
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
+  });
+
+  app.on('before-quit', async () => {
+    isQuitting = true;
+    try {
+      if (dndManager.getStatus().active) {
+        await dndManager.setActive(false);
+      }
+    } catch {}
+    if (db) db.close();
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin' && isQuitting) {
+      app.quit();
+    }
+  });
+}

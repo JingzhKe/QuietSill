@@ -1,0 +1,131 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --accent-rgb: 14 132 199;
+  --accent-soft-rgb: 224 242 254;
+  --accent-strong-rgb: 3 105 161;
+  --surface-rgb: 244 247 251;
+  --surface-muted-rgb: 234 240 247;
+  --surface-elevated-rgb: 255 255 255;
+  --ink-rgb: 15 23 42;
+  --ink-muted-rgb: 100 116 139;
+  --line-rgb: 203 213 225;
+}
+
+html.dark {
+  --surface-rgb: 11 17 29;
+  --surface-muted-rgb: 18 26 42;
+  --surface-elevated-rgb: 23 33 52;
+  --ink-rgb: 241 245 249;
+  --ink-muted-rgb: 148 163 184;
+  --line-rgb: 44 58 82;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Liquid frosted glass */
+.liquid-glass {
+  background: rgba(15, 23, 42, 0.34);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.liquid-glass-light {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+}
+
+.dark .liquid-glass-light {
+  background: rgba(18, 26, 42, 0.75);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+/* Electron drag regions for floating window */
+.drag-region {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgb(var(--line-rgb) / 0.7);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--ink-muted-rgb) / 0.6);
+}
+
+/* TipTap editor styling */
+.ProseMirror {
+  outline: none;
+  min-height: 360px;
+  line-height: 1.8;
+}
+.ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: rgb(var(--ink-muted-rgb) / 0.55);
+  pointer-events: none;
+  height: 0;
+}
+.ProseMirror ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 0;
+}
+.ProseMirror ul[data-type='taskList'] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.ProseMirror ul[data-type='taskList'] li > label {
+  margin-top: 0.25rem;
+}
+.ProseMirror pre {
+  background: rgb(15 23 42);
+  color: rgb(226 232 240);
+  padding: 0.85rem 1rem;
+  border-radius: 0.75rem;
+  overflow-x: auto;
+  font-size: 0.85rem;
+}
+.ProseMirror blockquote {
+  border-left: 3px solid rgb(var(--accent-rgb));
+  padding-left: 1rem;
+  color: rgb(var(--ink-muted-rgb));
+}
+.ProseMirror table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1rem 0;
+}
+.ProseMirror th,
+.ProseMirror td {
+  border: 1px solid rgb(var(--line-rgb));
+  padding: 0.45rem 0.7rem;
+}
+.ProseMirror th {
+  background: rgb(var(--surface-muted-rgb));
+  font-weight: 600;
+}

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-electron/
+release/
+QuietSillData/
+*.log
+.DS_Store
+Thumbs.db
+probe_iframe.cjs
+probe.log
