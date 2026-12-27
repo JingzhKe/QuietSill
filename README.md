@@ -1,6 +1,6 @@
 # QuietSill · 静窗专注工作台
 
-一款 **100% 本地离线、全模块可插拔、支持 AI 60 秒零编译造插件** 的 Electron 桌面沉浸自习室与知识工作台（灵感源自 [DeskSill](https://github.com/mmmmiss/DeskSill)）。
+一款 **100% 本地离线、全模块可插拔、支持 AI 60 秒零编译造插件** 的 Electron 桌面沉浸自习室与知识工作台。
 
 ## 核心特性
 
