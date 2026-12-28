@@ -1,4 +1,5 @@
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import JSZip from 'jszip';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,6 +30,11 @@ import type { WorkbenchDatabase } from '../db/database';
 import { PluginManager } from '../plugins/pluginManager';
 import { dndManager } from '../services/dndManager';
 import { zoteroReader } from '../services/zoteroReader';
+import {
+  buildStandaloneNoteHtml,
+  serializeMindMapToFreeMindXml,
+  serializeMindMapToMarkdown,
+} from '../utils/mindmapExporter';
 import {
   parseFreeMindXml,
   parseJsonToMindMapTree,
@@ -329,7 +335,7 @@ export function registerIpcHandlers(
 
   // ---- SYSTEM ----
   ipcMain.handle('system:getInfo', () => ({
-    version: '1.0.1',
+    version: '1.0.2',
     platform: process.platform,
     dataDir: paths.root,
   }));
@@ -695,6 +701,82 @@ export function registerIpcHandlers(
     return imported;
   });
 
+  ipcMain.handle(
+    'notes:exportFile',
+    async (
+      _e,
+      input: { title: string; content: string; html: string; format: 'md' | 'html' | 'pdf' }
+    ): Promise<{ canceled?: boolean; filePath?: string }> => {
+      const win = opts.getMainWindow();
+      const safeName = (input.title || '未命名笔记').replace(/[\\/:*?"<>|]/g, '_');
+      const filterMap = {
+        md: { name: 'Markdown 文档', extensions: ['md'] },
+        html: { name: '独立排版网页', extensions: ['html'] },
+        pdf: { name: 'PDF 文档', extensions: ['pdf'] },
+      };
+      const res = await dialog.showSaveDialog(win ?? undefined!, {
+        title: `导出笔记为 ${input.format.toUpperCase()}`,
+        defaultPath: `${safeName}.${input.format}`,
+        filters: [filterMap[input.format]],
+      });
+      if (res.canceled || !res.filePath) return { canceled: true };
+
+      if (input.format === 'md') {
+        fs.writeFileSync(res.filePath, input.content, 'utf-8');
+        return { filePath: res.filePath };
+      }
+
+      const fullHtml = buildStandaloneNoteHtml(input.title, input.html);
+      if (input.format === 'html') {
+        fs.writeFileSync(res.filePath, fullHtml, 'utf-8');
+        return { filePath: res.filePath };
+      }
+
+      // Native Electron offscreen printToPDF
+      const pdfWin = new BrowserWindow({
+        show: false,
+        width: 900,
+        height: 1200,
+        webPreferences: { sandbox: true },
+      });
+      try {
+        await pdfWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(fullHtml)}`);
+        const pdfBuf = await pdfWin.webContents.printToPDF({
+          printBackground: true,
+          pageSize: 'A4',
+        });
+        fs.writeFileSync(res.filePath, pdfBuf);
+        return { filePath: res.filePath };
+      } finally {
+        if (!pdfWin.isDestroyed()) pdfWin.close();
+      }
+    }
+  );
+
+  ipcMain.handle('notes:exportAllZip', async (): Promise<{ canceled?: boolean; filePath?: string }> => {
+    const win = opts.getMainWindow();
+    const res = await dialog.showSaveDialog(win ?? undefined!, {
+      title: '打包导出全部双链笔记 (.zip)',
+      defaultPath: `QuietSill-Notes-${todayStr()}.zip`,
+      filters: [{ name: 'ZIP Archive', extensions: ['zip'] }],
+    });
+    if (res.canceled || !res.filePath) return { canceled: true };
+
+    const zip = new JSZip();
+    if (fs.existsSync(paths.notesDir)) {
+      for (const f of fs.readdirSync(paths.notesDir).filter((x) => x.endsWith('.md'))) {
+        const doc = parseNoteFile(path.join(paths.notesDir, f));
+        if (!doc) continue;
+        const folderSafe = doc.folder.replace(/[\\/:*?"<>|]/g, '_') || '默认笔记本';
+        const titleSafe = doc.title.replace(/[\\/:*?"<>|]/g, '_') || doc.id;
+        zip.file(`${folderSafe}/${titleSafe}.md`, doc.content);
+      }
+    }
+    const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    fs.writeFileSync(res.filePath, buf);
+    return { filePath: res.filePath };
+  });
+
   // ---- DIAGRAMS ----
   ipcMain.handle('diagrams:listMindMaps', (): MindMapDoc[] => {
     if (!fs.existsSync(paths.mindmapsDir)) return [];
@@ -797,6 +879,39 @@ export function registerIpcHandlers(
 
     return imported;
   });
+
+  ipcMain.handle(
+    'diagrams:exportMindMap',
+    async (
+      _e,
+      input: { doc: MindMapDoc; format: 'md' | 'mm' | 'json' }
+    ): Promise<{ canceled?: boolean; filePath?: string }> => {
+      const win = opts.getMainWindow();
+      const safeName = (input.doc.title || '思维导图').replace(/[\\/:*?"<>|]/g, '_');
+      const cfg =
+        input.format === 'md'
+          ? { ext: 'md', defaultName: `${safeName}.md`, label: 'Markdown 大纲' }
+          : input.format === 'mm'
+          ? { ext: 'mm', defaultName: `${safeName}.mm`, label: 'FreeMind / XMind 通用导图 (.mm)' }
+          : { ext: 'json', defaultName: `${safeName}.mindmap.json`, label: 'QuietSill 导图 JSON' };
+
+      const res = await dialog.showSaveDialog(win ?? undefined!, {
+        title: `导出思维导图 (${cfg.label})`,
+        defaultPath: cfg.defaultName,
+        filters: [{ name: cfg.label, extensions: [cfg.ext] }],
+      });
+      if (res.canceled || !res.filePath) return { canceled: true };
+
+      if (input.format === 'md') {
+        fs.writeFileSync(res.filePath, serializeMindMapToMarkdown(input.doc.root), 'utf-8');
+      } else if (input.format === 'mm') {
+        fs.writeFileSync(res.filePath, serializeMindMapToFreeMindXml(input.doc.root), 'utf-8');
+      } else {
+        fs.writeFileSync(res.filePath, JSON.stringify(input.doc, null, 2), 'utf-8');
+      }
+      return { filePath: res.filePath };
+    }
+  );
 
   ipcMain.handle('diagrams:listFlowcharts', (): FlowchartDoc[] => {
     if (!fs.existsSync(paths.flowchartsDir)) return [];

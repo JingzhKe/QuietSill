@@ -1,5 +1,7 @@
+import { app } from 'electron';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import type { DndStatus } from '../../src/types/workbench';
 import { loadConfig } from '../config';
@@ -14,125 +16,193 @@ interface PersistedDndState {
   updatedAt: string;
 }
 
-const PS_AUDIO_HELPER = `
-Add-Type -TypeDefinition @"
+const PS_AUDIO_SCRIPT = `
+param(
+  [string]$Mode = "mute",
+  [string]$TargetsCsv = "",
+  [string]$ExcludePidsCsv = "",
+  [string]$OnlyPidsCsv = ""
+)
+
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-namespace QuietSillAudio {
-  [Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"), ComImport]
-  internal class MMDeviceEnumerator {}
+namespace QuietSillWasapi {
+  [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+  internal class MMDeviceEnumeratorComObject {}
 
-  [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
   internal interface IMMDeviceEnumerator {
-    int NotImpl1();
-    [PreserveSig]
-    int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppDevice);
+    [PreserveSig] int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IMMDeviceCollection devices);
+    [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice endpoint);
   }
 
-  [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  internal interface IMMDeviceCollection {
+    [PreserveSig] int GetCount(out int numDevices);
+    [PreserveSig] int Item(int deviceNumber, out IMMDevice device);
+  }
+
+  [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
   internal interface IMMDevice {
-    [PreserveSig]
-    int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+    [PreserveSig] int Activate(ref Guid iid, int dwClsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object interfacePointer);
   }
 
-  [Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
   internal interface IAudioSessionManager2 {
-    int NotImpl1();
-    int NotImpl2();
-    [PreserveSig]
-    int GetSessionEnumerator(out IAudioSessionEnumerator SessionEnum);
+    [PreserveSig] int GetAudioSessionControl(ref Guid audioSessionGuid, uint streamFlags, out IntPtr sessionControl);
+    [PreserveSig] int GetSimpleAudioVolume(ref Guid audioSessionGuid, uint streamFlags, out IntPtr audioVolume);
+    [PreserveSig] int GetSessionEnumerator(out IntPtr sessionEnumPtr);
   }
 
-  [Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DDE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  internal interface IAudioSessionEnumerator {
-    [PreserveSig]
-    int GetCount(out int SessionCount);
-    [PreserveSig]
-    int GetSession(int SessionCount, out IAudioSessionControl2 Session);
-  }
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+  internal delegate int GetCountDel(IntPtr self, out int count);
 
-  [Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+  internal delegate int GetSessionDel(IntPtr self, int index, [MarshalAs(UnmanagedType.IUnknown)] out object session);
+
+  [ComImport, Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
   internal interface IAudioSessionControl2 {
-    int NotImpl0(); int NotImpl1(); int NotImpl2(); int NotImpl3();
-    int NotImpl4(); int NotImpl5(); int NotImpl6(); int NotImpl7();
-    int NotImpl8(); int NotImpl9(); int NotImpl10();
-    [PreserveSig]
-    int GetProcessId(out uint pRetVal);
+    [PreserveSig] int GetState(out int state);
+    [PreserveSig] int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string retVal);
+    [PreserveSig] int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string value, ref Guid eventContext);
+    [PreserveSig] int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string retVal);
+    [PreserveSig] int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string value, ref Guid eventContext);
+    [PreserveSig] int GetGroupingParam(out Guid retVal);
+    [PreserveSig] int SetGroupingParam(ref Guid grouping, ref Guid eventContext);
+    [PreserveSig] int RegisterAudioSessionNotification(IntPtr client);
+    [PreserveSig] int UnregisterAudioSessionNotification(IntPtr client);
+    [PreserveSig] int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string retVal);
+    [PreserveSig] int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string retVal);
+    [PreserveSig] int GetProcessId(out uint retVal);
+    [PreserveSig] int IsSystemSoundsSession();
   }
 
-  [Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
   internal interface ISimpleAudioVolume {
-    [PreserveSig]
-    int SetMasterVolume(float fLevel, ref Guid EventContext);
-    [PreserveSig]
-    int GetMasterVolume(out float pfLevel);
-    [PreserveSig]
-    int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid EventContext);
-    [PreserveSig]
-    int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+    [PreserveSig] int SetMasterVolume(float level, ref Guid eventContext);
+    [PreserveSig] int GetMasterVolume(out float level);
+    [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool isMuted, ref Guid eventContext);
+    [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool isMuted);
   }
 
   public static class Controller {
+    private static List<IMMDevice> GetActiveRenderDevices() {
+      var devices = new List<IMMDevice>();
+      var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+      try {
+        IMMDeviceCollection col;
+        if (enumerator.EnumAudioEndpoints(0, 1, out col) == 0 && col != null) {
+          try {
+            int count;
+            col.GetCount(out count);
+            for (int i = 0; i < count; i++) {
+              IMMDevice d;
+              if (col.Item(i, out d) == 0 && d != null) devices.Add(d);
+            }
+          } finally {
+            Marshal.ReleaseComObject(col);
+          }
+        }
+      } finally {
+        Marshal.ReleaseComObject(enumerator);
+      }
+      return devices;
+    }
+
     public static string SetMuteForTargets(string[] targets, int[] excludePids, bool mute, int[] onlyPids) {
       var targetSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
       foreach (var t in targets) if (!string.IsNullOrWhiteSpace(t)) targetSet.Add(t.Trim());
       var excludeSet = new HashSet<int>(excludePids);
       var onlySet = new HashSet<int>(onlyPids);
       var affected = new List<string>();
+      var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-      var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
-      IMMDevice device;
-      enumerator.GetDefaultAudioEndpoint(0, 1, out device);
-      if (device == null) return "";
-
-      Guid iid = typeof(IAudioSessionManager2).GUID;
-      object mgrObj;
-      device.Activate(ref iid, 23, IntPtr.Zero, out mgrObj);
-      var mgr = mgrObj as IAudioSessionManager2;
-      if (mgr == null) return "";
-
-      IAudioSessionEnumerator sessionEnum;
-      mgr.GetSessionEnumerator(out sessionEnum);
-      int count;
-      sessionEnum.GetCount(out count);
+      Guid iidMgr = new Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F");
       Guid ctx = Guid.Empty;
 
-      for (int i = 0; i < count; i++) {
-        IAudioSessionControl2 ctrl;
-        sessionEnum.GetSession(i, out ctrl);
-        if (ctrl == null) continue;
-        uint pidU;
-        ctrl.GetProcessId(out pidU);
-        int pid = (int)pidU;
-        if (pid <= 0 || excludeSet.Contains(pid)) continue;
+      foreach (var device in GetActiveRenderDevices()) {
+        object mgrObj = null;
+        IntPtr pEnum = IntPtr.Zero;
+        try {
+          if (device.Activate(ref iidMgr, 23, IntPtr.Zero, out mgrObj) != 0 || mgrObj == null) continue;
+          var mgr = (IAudioSessionManager2)mgrObj;
+          if (mgr.GetSessionEnumerator(out pEnum) != 0 || pEnum == IntPtr.Zero) continue;
 
-        string pname = "";
-        try { pname = Process.GetProcessById(pid).ProcessName; } catch { continue; }
+          IntPtr vtbl = Marshal.ReadIntPtr(pEnum);
+          var getCount = (GetCountDel)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(vtbl, IntPtr.Size * 3), typeof(GetCountDel));
+          var getSession = (GetSessionDel)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(vtbl, IntPtr.Size * 4), typeof(GetSessionDel));
 
-        bool match = onlySet.Count > 0 ? onlySet.Contains(pid) : targetSet.Contains(pname);
-        if (!match) continue;
+          int count;
+          if (getCount(pEnum, out count) != 0) continue;
 
-        var vol = ctrl as ISimpleAudioVolume;
-        if (vol == null) continue;
+          for (int i = 0; i < count; i++) {
+            object sessObj = null;
+            try {
+              if (getSession(pEnum, i, out sessObj) != 0 || sessObj == null) continue;
+              var ctrl2 = sessObj as IAudioSessionControl2;
+              var vol = sessObj as ISimpleAudioVolume;
+              if (ctrl2 == null || vol == null) continue;
 
-        bool alreadyMuted;
-        vol.GetMute(out alreadyMuted);
-        if (mute && !alreadyMuted) {
-          vol.SetMute(true, ref ctx);
-          affected.Add(pid + ":" + pname);
-        } else if (!mute && alreadyMuted) {
-          vol.SetMute(false, ref ctx);
-          affected.Add(pid + ":" + pname);
+              uint pidU;
+              if (ctrl2.GetProcessId(out pidU) != 0) continue;
+              int pid = (int)pidU;
+              if (pid <= 0 || excludeSet.Contains(pid)) continue;
+
+              string pname = "";
+              try {
+                using (var proc = Process.GetProcessById(pid)) {
+                  pname = proc.ProcessName;
+                }
+              } catch {
+                continue;
+              }
+
+              bool match = onlySet.Count > 0 ? onlySet.Contains(pid) : targetSet.Contains(pname);
+              if (!match) continue;
+
+              bool alreadyMuted;
+              if (vol.GetMute(out alreadyMuted) != 0) continue;
+              if (mute && !alreadyMuted) {
+                vol.SetMute(true, ref ctx);
+                string entry = pid + ":" + pname;
+                if (seen.Add(entry)) affected.Add(entry);
+              } else if (!mute && alreadyMuted) {
+                vol.SetMute(false, ref ctx);
+                string entry = pid + ":" + pname;
+                if (seen.Add(entry)) affected.Add(entry);
+              }
+            } finally {
+              if (sessObj != null) Marshal.ReleaseComObject(sessObj);
+            }
+          }
+        } finally {
+          if (pEnum != IntPtr.Zero) Marshal.Release(pEnum);
+          if (mgrObj != null) Marshal.ReleaseComObject(mgrObj);
+          Marshal.ReleaseComObject(device);
         }
       }
       return string.Join(",", affected);
     }
   }
 }
-"@
+'@
+
+$targets = @()
+if ($TargetsCsv) { $targets = $TargetsCsv.Split(',') | Where-Object { $_ -ne '' } }
+$excludes = @()
+if ($ExcludePidsCsv) { $excludes = $ExcludePidsCsv.Split(',') | Where-Object { $_ -match '^\\d+$' } | ForEach-Object { [int]$_ } }
+$onlys = @()
+if ($OnlyPidsCsv) { $onlys = $OnlyPidsCsv.Split(',') | Where-Object { $_ -match '^\\d+$' } | ForEach-Object { [int]$_ } }
+$isMute = ($Mode -eq 'mute')
+
+[QuietSillWasapi.Controller]::SetMuteForTargets([string[]]$targets, [int[]]$excludes, $isMute, [int[]]$onlys)
 `;
 
 export class DndManager {
@@ -156,6 +226,25 @@ export class DndManager {
 
   private getStatePath(): string {
     return getWorkspacePaths().dndStateFile;
+  }
+
+  private ensureHelperScript(): string {
+    const scriptPath = path.join(getWorkspacePaths().workbenchDir, 'dnd-wasapi.ps1');
+    fs.writeFileSync(scriptPath, PS_AUDIO_SCRIPT, 'utf-8');
+    return scriptPath;
+  }
+
+  private getOwnProcessTreePids(): number[] {
+    const pids = new Set<number>([process.pid]);
+    if (process.ppid > 0) pids.add(process.ppid);
+    try {
+      for (const m of app.getAppMetrics()) {
+        if (m.pid > 0) pids.add(m.pid);
+      }
+    } catch {
+      // ignore in test env
+    }
+    return Array.from(pids);
   }
 
   private persistState(): void {
@@ -195,23 +284,32 @@ export class DndManager {
       return this.getStatus();
     }
 
-    const targets = loadConfig().dndTargets;
-    const safeTargets = targets
+    const targets = loadConfig().dndTargets
       .map((t) => t.replace(/[^a-zA-Z0-9._-]/g, ''))
       .filter(Boolean);
-
-    const excludePids = [process.pid, process.ppid].filter((n) => typeof n === 'number' && n > 0);
+    const excludePids = this.getOwnProcessTreePids();
+    const scriptPath = this.ensureHelperScript();
 
     try {
       if (nextActive) {
-        const targetsPs = safeTargets.map((t) => `'${t}'`).join(',');
-        const excludePs = excludePids.join(',');
-        const script = `${PS_AUDIO_HELPER}
-[QuietSillAudio.Controller]::SetMuteForTargets(@(${targetsPs}), @(${excludePs}), $true, @())`;
         const { stdout } = await execFileAsync(
           'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-          { timeout: 10000 }
+          [
+            '-MTA',
+            '-NoProfile',
+            '-NonInteractive',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-File',
+            scriptPath,
+            '-Mode',
+            'mute',
+            '-TargetsCsv',
+            targets.join(','),
+            '-ExcludePidsCsv',
+            excludePids.join(','),
+          ],
+          { timeout: 12000 }
         );
         const entries = stdout
           .trim()
@@ -230,14 +328,24 @@ export class DndManager {
         this.persistState();
       } else {
         if (this.mutedPids.length > 0) {
-          const onlyPs = this.mutedPids.join(',');
-          const excludePs = excludePids.join(',');
-          const script = `${PS_AUDIO_HELPER}
-[QuietSillAudio.Controller]::SetMuteForTargets(@(), @(${excludePs}), $false, @(${onlyPs}))`;
           await execFileAsync(
             'powershell.exe',
-            ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-            { timeout: 10000 }
+            [
+              '-MTA',
+              '-NoProfile',
+              '-NonInteractive',
+              '-ExecutionPolicy',
+              'Bypass',
+              '-File',
+              scriptPath,
+              '-Mode',
+              'unmute',
+              '-ExcludePidsCsv',
+              excludePids.join(','),
+              '-OnlyPidsCsv',
+              this.mutedPids.join(','),
+            ],
+            { timeout: 12000 }
           );
         }
         this.active = false;
@@ -246,8 +354,11 @@ export class DndManager {
         this.persistState();
       }
     } catch (err) {
-      this.lastError = err instanceof Error ? err.message : String(err);
-      this.active = nextActive ? false : false;
+      const raw = err instanceof Error ? err.message : String(err);
+      // Keep error toast concise and readable
+      const firstLine = raw.split(/\r?\n/).find((l) => l.trim().length > 0) ?? '系统音频接口调用失败';
+      this.lastError = firstLine.length > 140 ? `${firstLine.slice(0, 140)}…` : firstLine;
+      this.active = false;
       this.persistState();
     }
 

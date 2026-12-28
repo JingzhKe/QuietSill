@@ -91,6 +91,7 @@ export const MindMapView: React.FC = () => {
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [mdModalOpen, setMdModalOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [mdBuffer, setMdBuffer] = useState('');
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const saveTimer = useRef<number | null>(null);
@@ -189,6 +190,7 @@ export const MindMapView: React.FC = () => {
   };
 
   const handleExport = async (format: 'png' | 'svg') => {
+    setExportMenuOpen(false);
     if (!canvasRef.current || !activeDoc) return;
     try {
       const dataUrl =
@@ -202,6 +204,19 @@ export const MindMapView: React.FC = () => {
       pushToast(`已导出高清 ${format.toUpperCase()}`, 'success');
     } catch {
       pushToast('导出图片失败，请重试', 'error');
+    }
+  };
+
+  const handleExportStructured = async (format: 'md' | 'mm' | 'json') => {
+    setExportMenuOpen(false);
+    if (!activeDoc) return;
+    try {
+      const res = await getApi().diagrams.exportMindMap({ doc: activeDoc, format });
+      if (!res.canceled && res.filePath) {
+        pushToast(`已导出至：${res.filePath}`, 'success');
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '导出思维导图失败', 'error');
     }
   };
 
@@ -331,18 +346,49 @@ export const MindMapView: React.FC = () => {
               >
                 <Maximize2 className="h-3.5 w-3.5" />
               </button>
-              <button
-                onClick={() => void handleExport('png')}
-                className="flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs hover:border-accent"
-              >
-                <Download className="h-3.5 w-3.5" /> PNG
-              </button>
-              <button
-                onClick={() => void handleExport('svg')}
-                className="rounded-lg border border-line px-2.5 py-1.5 text-xs hover:border-accent"
-              >
-                SVG
-              </button>
+              <div className="relative">
+                <button
+                  onClick={() => setExportMenuOpen((o) => !o)}
+                  className="flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs hover:border-accent"
+                >
+                  <Download className="h-3.5 w-3.5" /> 导出
+                </button>
+                {exportMenuOpen && (
+                  <div className="absolute right-0 top-full z-40 mt-1.5 w-56 overflow-hidden rounded-xl border border-line bg-surface-elevated p-1 shadow-xl">
+                    <button
+                      onClick={() => void handleExport('png')}
+                      className="block w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-surface-muted"
+                    >
+                      导出高清图片 (.png)
+                    </button>
+                    <button
+                      onClick={() => void handleExport('svg')}
+                      className="block w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-surface-muted"
+                    >
+                      导出矢量图 (.svg)
+                    </button>
+                    <div className="my-1 border-t border-line" />
+                    <button
+                      onClick={() => void handleExportStructured('md')}
+                      className="block w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-surface-muted"
+                    >
+                      导出 Markdown 大纲 (.md)
+                    </button>
+                    <button
+                      onClick={() => void handleExportStructured('mm')}
+                      className="block w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-surface-muted"
+                    >
+                      导出 XMind/FreeMind 通用 (.mm)
+                    </button>
+                    <button
+                      onClick={() => void handleExportStructured('json')}
+                      className="block w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-surface-muted"
+                    >
+                      导出原始结构 (.mindmap.json)
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 

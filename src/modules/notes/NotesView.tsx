@@ -3,6 +3,7 @@ import {
   Bold,
   BookTemplate,
   Code2,
+  Download,
   Eye,
   FilePlus,
   Heading2,
@@ -34,6 +35,7 @@ export const NotesView: React.FC = () => {
   const [editorMode, setEditorMode] = useState<'split' | 'edit' | 'preview' | 'graph'>('split');
   const [slashOpen, setSlashOpen] = useState(false);
   const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [dirty, setDirty] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const saveTimer = useRef<number | null>(null);
@@ -84,6 +86,36 @@ export const NotesView: React.FC = () => {
       pushToast(`已导入 ${imported.length} 篇外部笔记`, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '导入笔记失败', 'error');
+    }
+  };
+
+  const handleExportNote = async (format: 'md' | 'html' | 'pdf') => {
+    if (!activeNote) return;
+    setExportMenuOpen(false);
+    try {
+      const res = await getApi().notes.exportFile({
+        title: activeNote.title,
+        content: activeNote.content,
+        html: renderedHtml,
+        format,
+      });
+      if (!res.canceled && res.filePath) {
+        pushToast(`已导出 ${format.toUpperCase()} 至：${res.filePath}`, 'success');
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '导出笔记失败', 'error');
+    }
+  };
+
+  const handleExportAllNotesZip = async () => {
+    setExportMenuOpen(false);
+    try {
+      const res = await getApi().notes.exportAllZip();
+      if (!res.canceled && res.filePath) {
+        pushToast(`全部笔记已打包导出至：${res.filePath}`, 'success');
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '打包导出失败', 'error');
     }
   };
 
@@ -318,6 +350,45 @@ export const NotesView: React.FC = () => {
               >
                 <BookTemplate className="h-3.5 w-3.5" /> 模板库
               </button>
+
+              <div className="relative">
+                <button
+                  onClick={() => setExportMenuOpen((o) => !o)}
+                  title="导出当前笔记或全部笔记"
+                  className="flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-[11px] font-medium text-ink-muted hover:border-accent hover:text-ink"
+                >
+                  <Download className="h-3.5 w-3.5" /> 导出
+                </button>
+                {exportMenuOpen && (
+                  <div className="absolute right-0 top-full z-40 mt-1.5 w-48 overflow-hidden rounded-xl border border-line bg-surface-elevated p-1 shadow-xl">
+                    <button
+                      onClick={() => void handleExportNote('md')}
+                      className="block w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-surface-muted"
+                    >
+                      导出 Markdown (.md)
+                    </button>
+                    <button
+                      onClick={() => void handleExportNote('pdf')}
+                      className="block w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-surface-muted"
+                    >
+                      导出 PDF 文档 (.pdf)
+                    </button>
+                    <button
+                      onClick={() => void handleExportNote('html')}
+                      className="block w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-surface-muted"
+                    >
+                      导出独立网页 (.html)
+                    </button>
+                    <div className="my-1 border-t border-line" />
+                    <button
+                      onClick={() => void handleExportAllNotesZip()}
+                      className="block w-full rounded-lg px-3 py-2 text-left text-xs font-medium text-accent hover:bg-surface-muted"
+                    >
+                      打包导出全部笔记 (.zip)
+                    </button>
+                  </div>
+                )}
+              </div>
 
               <span className="mx-1 text-line">|</span>
 

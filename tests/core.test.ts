@@ -13,6 +13,11 @@ import { WorkbenchDatabase } from '../electron/db/database';
 import { BUILTIN_PLUGINS } from '../electron/plugins/builtinExamples';
 import { formatApa7, formatGbt7714 } from '../electron/services/zoteroReader';
 import {
+  buildStandaloneNoteHtml,
+  serializeMindMapToFreeMindXml,
+  serializeMindMapToMarkdown,
+} from '../electron/utils/mindmapExporter';
+import {
   parseFreeMindXml,
   parseJsonToMindMapTree,
   parseMarkdownToMindMapTree,
@@ -161,5 +166,29 @@ describe('QuietSill Core Modules', () => {
     const xmindRes = await parseXMindBufferToMindMap(buf, '默认');
     expect(xmindRes.title).toBe('XMind导入测试');
     expect(xmindRes.root.children).toHaveLength(2);
+  });
+
+  it('exports MindMap to FreeMind XML (.mm) & Markdown and builds standalone Note HTML', () => {
+    const sample = {
+      id: 'root',
+      text: '研究设计 & 方法',
+      children: [
+        { id: 'c1', text: '定量分析', children: [{ id: 'c1-1', text: '多元回归', children: [] }] },
+        { id: 'c2', text: '质性访谈', children: [] },
+      ],
+    };
+    const mmXml = serializeMindMapToFreeMindXml(sample);
+    expect(mmXml).toContain('TEXT="研究设计 &amp; 方法"');
+    const roundTrip = parseFreeMindXml(mmXml, '默认');
+    expect(roundTrip.root.text).toBe('研究设计 & 方法');
+    expect(roundTrip.root.children[0].children[0].text).toBe('多元回归');
+
+    const md = serializeMindMapToMarkdown(sample);
+    expect(md).toContain('# 研究设计 & 方法');
+    expect(md).toContain('## 定量分析');
+
+    const html = buildStandaloneNoteHtml('测试笔记', '<h1>测试</h1>');
+    expect(html).toContain('<title>测试笔记</title>');
+    expect(html).toContain('<h1>测试</h1>');
   });
 });

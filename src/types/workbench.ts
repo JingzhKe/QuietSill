@@ -373,12 +373,23 @@ export interface QuietSillAPI {
     remove: (id: string) => Promise<void>;
     saveImage: (dataUrl: string, ext?: string) => Promise<string>;
     importFiles: () => Promise<NoteDoc[]>;
+    exportFile: (input: {
+      title: string;
+      content: string;
+      html: string;
+      format: 'md' | 'html' | 'pdf';
+    }) => Promise<{ canceled?: boolean; filePath?: string }>;
+    exportAllZip: () => Promise<{ canceled?: boolean; filePath?: string }>;
   };
   diagrams: {
     listMindMaps: () => Promise<MindMapDoc[]>;
     saveMindMap: (doc: Partial<MindMapDoc> & { title: string; root: MindMapNodeData }) => Promise<MindMapDoc>;
     removeMindMap: (id: string) => Promise<void>;
     importMindMaps: () => Promise<MindMapDoc[]>;
+    exportMindMap: (input: {
+      doc: MindMapDoc;
+      format: 'md' | 'mm' | 'json';
+    }) => Promise<{ canceled?: boolean; filePath?: string }>;
     listFlowcharts: () => Promise<FlowchartDoc[]>;
     saveFlowchart: (
       doc: Partial<FlowchartDoc> & { title: string; nodes: FlowchartDoc['nodes']; edges: FlowchartDoc['edges'] }

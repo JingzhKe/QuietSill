@@ -13,19 +13,19 @@ export const ToastStack: React.FC = () => {
       {toasts.map((t) => (
         <div
           key={t.id}
-          className="pointer-events-auto flex items-center gap-2.5 rounded-xl border border-line bg-surface-elevated/95 px-4 py-2.5 text-sm text-ink shadow-xl backdrop-blur-md"
+          className="pointer-events-auto flex max-w-md items-start gap-2.5 rounded-xl border border-line bg-surface-elevated/95 px-4 py-2.5 text-sm text-ink shadow-xl backdrop-blur-md"
         >
           {t.tone === 'success' ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
           ) : t.tone === 'error' ? (
-            <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
           ) : (
-            <Info className="h-4 w-4 shrink-0 text-accent" />
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
           )}
-          <span>{t.text}</span>
+          <span className="line-clamp-3 break-words text-xs leading-relaxed">{t.text}</span>
           <button
             onClick={() => dismiss(t.id)}
-            className="ml-1 rounded p-0.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
+            className="ml-1 shrink-0 rounded p-0.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
           >
             <X className="h-3.5 w-3.5" />
           </button>
