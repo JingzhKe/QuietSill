@@ -3,7 +3,9 @@ import {
   BellOff,
   CalendarCheck,
   CalendarClock,
+  CalendarDays,
   CheckSquare,
+  Columns2,
   FileText,
   GitBranch,
   Home,
@@ -31,6 +33,7 @@ export const CORE_MODULE_META: Record<
 > = {
   pomodoro: { label: '沉浸自习室', shortDesc: '4K 壁纸 · 番茄钟 · 白噪音', icon: Timer },
   timeblock: { label: '今日时间块', shortDesc: '时间轴排程 · 计划实绩对比', icon: CalendarClock },
+  calendar: { label: '日程总览', shortDesc: '月/周日历 · 倒数日 · 待办专注', icon: CalendarDays },
   checkin: { label: '每日签到', shortDesc: '心情打卡 · 365天热力图', icon: CalendarCheck },
   todos: { label: '四象限待办', shortDesc: '子任务进度 · 统计分析', icon: CheckSquare },
   notes: { label: '双链笔记', shortDesc: 'Markdown · 公式 · 反向链接', icon: FileText },
@@ -49,6 +52,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const updateConfig = useAppStore((s) => s.updateConfig);
   const toggleFloatingTimer = useAppStore((s) => s.toggleFloatingTimer);
   const floatingTimerOpen = useAppStore((s) => s.floatingTimerOpen);
+  const splitView = useAppStore((s) => s.splitView);
+  const toggleSplitMode = useAppStore((s) => s.toggleSplitMode);
   const immersiveMode = useAppStore((s) => s.immersiveMode);
 
   const running = usePomodoroStore((s) => s.running);
@@ -60,7 +65,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       ? `${String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:${String(secondsLeft % 60).padStart(2, '0')}`
       : `${String(Math.floor(elapsedSeconds / 60)).padStart(2, '0')}:${String(elapsedSeconds % 60).padStart(2, '0')}`;
 
-  const collapsed = config?.sidebarCollapsed ?? false;
+  const collapsed = Boolean(splitView) || (config?.sidebarCollapsed ?? false);
   const isDark = config ? resolveIsDark(config.colorMode) : false;
 
   const enabledCoreModules = [...(config?.modules ?? [])]
@@ -82,7 +87,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       {!immersiveMode && (
       <aside
         className={`flex shrink-0 flex-col border-r border-line bg-surface-elevated transition-all duration-200 ${
-          collapsed ? 'w-[70px]' : 'w-[238px]'
+          collapsed ? 'w-[62px]' : 'w-[238px]'
         }`}
       >
         {/* Brand header */}
@@ -229,10 +234,22 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
             <button
               onClick={() => void getApi().system.toggleQuickCapture(true)}
-              title="呼出全局闪念胶囊 (Alt+Space)"
+              title={`呼出全局闪念胶囊 (${config?.quickCaptureShortcut || 'Alt+Space'})`}
               className="rounded-lg p-1.5 text-ink-muted transition hover:bg-surface-muted hover:text-amber-500"
             >
               <Zap className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              onClick={toggleSplitMode}
+              title={splitView ? '关闭左右分屏对照模式' : '开启左右分屏对照模式'}
+              className={`rounded-lg p-1.5 transition ${
+                splitView
+                  ? 'bg-accent/15 text-accent'
+                  : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
+              }`}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
             </button>
 
             <button

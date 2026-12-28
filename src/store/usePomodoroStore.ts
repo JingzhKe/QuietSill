@@ -217,7 +217,7 @@ export const usePomodoroStore = create<PomodoroState>((set, get) => ({
     get().pause();
     const cfg = useAppStore.getState().config;
     if (cfg?.pomodoro.soundOnFinish !== false) {
-      ambientAudio.playBellChime();
+      ambientAudio.playBellChime(cfg?.pomodoro.chimePreset ?? 'bell');
     }
 
     const durationMin = Math.max(1, Math.round(s.totalSeconds / 60));
@@ -246,9 +246,11 @@ export const usePomodoroStore = create<PomodoroState>((set, get) => ({
         totalSeconds: nextSec,
         startedAt: null,
       });
-      useAppStore
-        .getState()
-        .pushToast(`完成 1 个专注周期（+${durationMin} 分钟），进入休息阶段`, 'success');
+      const msg = `完成 1 个专注周期（+${durationMin} 分钟），进入${nextPhase === 'longBreak' ? '长' : '短'}休息阶段`;
+      useAppStore.getState().pushToast(msg, 'success');
+      if (cfg?.pomodoro.desktopNotification !== false) {
+        void getApi().system.notify('QuietSill 专注周期完成', msg);
+      }
     } else {
       const nextSec = phaseDurationSec('work');
       set({
@@ -257,7 +259,11 @@ export const usePomodoroStore = create<PomodoroState>((set, get) => ({
         totalSeconds: nextSec,
         startedAt: null,
       });
-      useAppStore.getState().pushToast('休息结束，准备开启下一轮专注！', 'info');
+      const msg = '休息结束，准备开启下一轮专注！';
+      useAppStore.getState().pushToast(msg, 'info');
+      if (cfg?.pomodoro.desktopNotification !== false) {
+        void getApi().system.notify('QuietSill 休息结束', msg);
+      }
     }
 
     broadcastFloating(get());

@@ -1,8 +1,12 @@
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import JSZip from 'jszip';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  flowchartToMermaid,
+  mermaidToFlowchart,
+} from '../../src/modules/flowchart/flowchartMermaid';
 import type {
   AppConfig,
   CheckinRecord,
@@ -21,7 +25,10 @@ import type {
   TimeBlockItem,
   TodoItem,
   TodoQuadrant,
+  TodoRecurrence,
   TodoSubtask,
+  TrashedNoteItem,
+  TrashSnapshot,
   WallpaperItem,
   WeeklyReviewSummary,
 } from '../../src/types/workbench';
@@ -29,6 +36,7 @@ import { loadConfig, updateConfig } from '../config';
 import type { WorkbenchDatabase } from '../db/database';
 import { PluginManager } from '../plugins/pluginManager';
 import { dndManager } from '../services/dndManager';
+import { checkGithubUpdate } from '../services/updateChecker';
 import { zoteroReader } from '../services/zoteroReader';
 import {
   buildStandaloneNoteHtml,
@@ -41,6 +49,7 @@ import {
   parseMarkdownToMindMapTree,
   parseXMindBufferToMindMap,
 } from '../utils/mindmapImporter';
+import { computeNextDueDate } from '../utils/recurrence';
 import { createWorkspaceBackupZip, getWorkspacePaths } from '../workspace';
 
 function uid(prefix: string): string {
@@ -149,6 +158,11 @@ export function registerIpcHandlers(
     getMainWindow: () => BrowserWindow | null;
     toggleFloatingTimer: (show?: boolean) => boolean;
     toggleQuickCapture: (show?: boolean) => boolean;
+    setQuickCaptureShortcut: (
+      accelerator: string
+    ) => { ok: boolean; activeShortcut: string; error?: string };
+    setAutoLaunch: (enabled: boolean) => { enabled: boolean; supported: boolean };
+    notify: (title: string, body: string) => boolean;
   }
 ): void {
   const paths = getWorkspacePaths();
@@ -198,20 +212,66 @@ export function registerIpcHandlers(
   }
 
   // ---- HELPERS ----
-  const listTodos = (): TodoItem[] => {
-    const todoRows = db.all<{
+  const TRASH_RETENTION_MS = 30 * 86400000;
+  const trashNotesIndexPath = path.join(paths.trashDir, 'notes-index.json');
+
+  const readTrashNotesIndex = (): Record<string, TrashedNoteItem> => {
+    try {
+      if (fs.existsSync(trashNotesIndexPath)) {
+        return JSON.parse(fs.readFileSync(trashNotesIndexPath, 'utf-8')) as Record<
+          string,
+          TrashedNoteItem
+        >;
+      }
+    } catch {}
+    return {};
+  };
+
+  const writeTrashNotesIndex = (idx: Record<string, TrashedNoteItem>) => {
+    fs.mkdirSync(paths.trashDir, { recursive: true });
+    fs.writeFileSync(trashNotesIndexPath, JSON.stringify(idx, null, 2), 'utf-8');
+  };
+
+  const purgeExpiredTrash = () => {
+    const cutoffIso = new Date(Date.now() - TRASH_RETENTION_MS).toISOString();
+    const expiredTodos = db.all<{ id: string }>(
+      'SELECT id FROM todos WHERE deleted_at IS NOT NULL AND deleted_at < ?',
+      [cutoffIso]
+    );
+    for (const r of expiredTodos) {
+      db.run('DELETE FROM todo_subtasks WHERE todo_id = ?', [r.id]);
+      db.run('DELETE FROM todos WHERE id = ?', [r.id]);
+    }
+
+    const idx = readTrashNotesIndex();
+    let changed = false;
+    for (const [id, item] of Object.entries(idx)) {
+      if (item.deletedAt < cutoffIso) {
+        const fp = path.join(paths.trashNotesDir, `${id}.md`);
+        if (fs.existsSync(fp)) fs.unlinkSync(fp);
+        delete idx[id];
+        changed = true;
+      }
+    }
+    if (changed) writeTrashNotesIndex(idx);
+  };
+
+  const mapTodoRows = (
+    todoRows: Array<{
       id: string;
       title: string;
       description: string;
       quadrant: number;
       completed: number;
       due_date: string | null;
+      recurrence?: string | null;
+      deleted_at?: string | null;
       tags_json: string;
       focus_minutes: number;
       created_at: string;
       updated_at: string;
-    }>('SELECT * FROM todos ORDER BY completed ASC, quadrant ASC, updated_at DESC');
-
+    }>
+  ): TodoItem[] => {
     const subRows = db.all<{
       id: string;
       todo_id: string;
@@ -240,12 +300,32 @@ export function registerIpcHandlers(
       quadrant: (r.quadrant as TodoQuadrant) || 2,
       completed: Boolean(r.completed),
       dueDate: r.due_date,
+      recurrence: ((r.recurrence as TodoRecurrence) || 'none') as TodoRecurrence,
+      deletedAt: r.deleted_at ?? null,
       tags: JSON.parse(r.tags_json || '[]'),
       focusMinutes: r.focus_minutes || 0,
       subtasks: subMap.get(r.id) ?? [],
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     }));
+  };
+
+  const listTodos = (): TodoItem[] => {
+    const todoRows = db.all<{
+      id: string;
+      title: string;
+      description: string;
+      quadrant: number;
+      completed: number;
+      due_date: string | null;
+      recurrence?: string | null;
+      deleted_at?: string | null;
+      tags_json: string;
+      focus_minutes: number;
+      created_at: string;
+      updated_at: string;
+    }>('SELECT * FROM todos WHERE deleted_at IS NULL ORDER BY completed ASC, quadrant ASC, updated_at DESC');
+    return mapTodoRows(todoRows);
   };
 
   const getCheckinStats = (): CheckinStats => {
@@ -334,8 +414,16 @@ export function registerIpcHandlers(
   };
 
   // ---- SYSTEM ----
+  const resolveAppVersion = () => {
+    try {
+      const v = app.getVersion();
+      if (v && v !== '0.0.0') return v;
+    } catch {}
+    return '1.0.3';
+  };
+
   ipcMain.handle('system:getInfo', () => ({
-    version: '1.0.2',
+    version: resolveAppVersion(),
     platform: process.platform,
     dataDir: paths.root,
   }));
@@ -370,6 +458,25 @@ export function registerIpcHandlers(
   ipcMain.handle('system:toggleQuickCapture', (_e, show?: boolean) =>
     opts.toggleQuickCapture(show)
   );
+  ipcMain.handle('system:setAutoLaunch', (_e, enabled: boolean) => {
+    const res = opts.setAutoLaunch(Boolean(enabled));
+    updateConfig({ autoLaunch: res.enabled });
+    return res;
+  });
+  ipcMain.handle('system:setQuickCaptureShortcut', (_e, accelerator: string) => {
+    const res = opts.setQuickCaptureShortcut(accelerator);
+    if (res.ok) {
+      updateConfig({ quickCaptureShortcut: res.activeShortcut });
+    }
+    return res;
+  });
+  ipcMain.handle('system:notify', (_e, title: string, body: string) => opts.notify(title, body));
+  ipcMain.handle('system:checkForUpdates', () => checkGithubUpdate(resolveAppVersion()));
+  ipcMain.handle('system:openExternalUrl', async (_e, url: string) => {
+    if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+      await shell.openExternal(url);
+    }
+  });
 
   // ---- CHECKIN ----
   ipcMain.handle('checkin:list', (): CheckinRecord[] => {
@@ -435,17 +542,29 @@ export function registerIpcHandlers(
         description?: string;
         quadrant?: TodoQuadrant;
         dueDate?: string | null;
+        recurrence?: TodoRecurrence;
         tags?: string[];
       }
     ): TodoItem => {
       const id = uid('todo');
       const now = new Date().toISOString();
       const quadrant = input.quadrant ?? 2;
+      const recurrence: TodoRecurrence = input.recurrence ?? 'none';
       const tags = input.tags ?? [];
       db.run(
-        `INSERT INTO todos (id, title, description, quadrant, completed, due_date, tags_json, focus_minutes, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 0, ?, ?, 0, ?, ?)`,
-        [id, input.title.trim(), input.description ?? '', quadrant, input.dueDate ?? null, JSON.stringify(tags), now, now]
+        `INSERT INTO todos (id, title, description, quadrant, completed, due_date, recurrence, tags_json, focus_minutes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 0, ?, ?, ?, 0, ?, ?)`,
+        [
+          id,
+          input.title.trim(),
+          input.description ?? '',
+          quadrant,
+          input.dueDate ?? null,
+          recurrence,
+          JSON.stringify(tags),
+          now,
+          now,
+        ]
       );
       return {
         id,
@@ -454,6 +573,8 @@ export function registerIpcHandlers(
         quadrant,
         completed: false,
         dueDate: input.dueDate ?? null,
+        recurrence,
+        deletedAt: null,
         tags,
         focusMinutes: 0,
         subtasks: [],
@@ -473,29 +594,60 @@ export function registerIpcHandlers(
       const next: TodoItem = {
         ...target,
         ...patch,
+        recurrence: patch.recurrence ?? target.recurrence ?? 'none',
         updatedAt: now,
       };
       db.run(
-        `UPDATE todos SET title=?, description=?, quadrant=?, completed=?, due_date=?, tags_json=?, focus_minutes=?, updated_at=? WHERE id=?`,
+        `UPDATE todos SET title=?, description=?, quadrant=?, completed=?, due_date=?, recurrence=?, tags_json=?, focus_minutes=?, updated_at=? WHERE id=?`,
         [
           next.title,
           next.description,
           next.quadrant,
           next.completed ? 1 : 0,
           next.dueDate,
+          next.recurrence ?? 'none',
           JSON.stringify(next.tags),
           next.focusMinutes,
           now,
           id,
         ]
       );
+
+      // Auto-spawn next occurrence when a recurring todo transitions from incomplete -> completed
+      if (!target.completed && next.completed && next.recurrence && next.recurrence !== 'none') {
+        const nextDue = computeNextDueDate(next.dueDate, next.recurrence, todayStr());
+        const spawnedId = uid('todo');
+        db.run(
+          `INSERT INTO todos (id, title, description, quadrant, completed, due_date, recurrence, tags_json, focus_minutes, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 0, ?, ?, ?, 0, ?, ?)`,
+          [
+            spawnedId,
+            next.title,
+            next.description,
+            next.quadrant,
+            nextDue,
+            next.recurrence,
+            JSON.stringify(next.tags),
+            now,
+            now,
+          ]
+        );
+        // Clone subtasks reset to incomplete
+        target.subtasks.forEach((st, idx) => {
+          db.run(
+            'INSERT INTO todo_subtasks (id, todo_id, title, completed, sort_order) VALUES (?, ?, ?, 0, ?)',
+            [uid('sub'), spawnedId, st.title, idx]
+          );
+        });
+      }
+
       return next;
     }
   );
 
   ipcMain.handle('todos:remove', (_e, id: string) => {
-    db.run('DELETE FROM todo_subtasks WHERE todo_id = ?', [id]);
-    db.run('DELETE FROM todos WHERE id = ?', [id]);
+    const now = new Date().toISOString();
+    db.run('UPDATE todos SET deleted_at = ?, updated_at = ? WHERE id = ?', [now, now, id]);
   });
 
   ipcMain.handle('todos:addSubtask', (_e, todoId: string, title: string): TodoSubtask => {
@@ -645,8 +797,76 @@ export function registerIpcHandlers(
 
   ipcMain.handle('notes:remove', (_e, id: string) => {
     const filePath = path.join(paths.notesDir, `${id}.md`);
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    if (!fs.existsSync(filePath)) return;
+    const parsed = parseNoteFile(filePath);
+    fs.mkdirSync(paths.trashNotesDir, { recursive: true });
+    const destPath = path.join(paths.trashNotesDir, `${id}.md`);
+    fs.renameSync(filePath, destPath);
+    const idx = readTrashNotesIndex();
+    idx[id] = {
+      id,
+      title: parsed?.title || id,
+      folder: parsed?.folder || '默认笔记本',
+      excerpt: parsed?.excerpt || '',
+      deletedAt: new Date().toISOString(),
+    };
+    writeTrashNotesIndex(idx);
   });
+
+  ipcMain.handle(
+    'notes:pushToFlashcards',
+    (
+      _e,
+      cards: Array<{ front: string; back: string }>
+    ): { added: number; total: number } => {
+      const pluginId = 'ebbinghaus-flashcards';
+      const key = 'cards';
+      const row = db.get<{ value_json: string }>(
+        'SELECT value_json FROM plugin_kv WHERE plugin_id = ? AND key = ?',
+        [pluginId, key]
+      );
+      let existing: Array<{
+        id: string;
+        front: string;
+        back: string;
+        level: number;
+        nextReview: number;
+      }> = [];
+      if (row) {
+        try {
+          const parsed = JSON.parse(row.value_json);
+          if (Array.isArray(parsed)) existing = parsed;
+        } catch {}
+      }
+
+      const existingFronts = new Set(existing.map((c) => c.front.trim().toLowerCase()));
+      let added = 0;
+      const nowMs = Date.now();
+      for (const c of cards) {
+        const front = c.front.trim();
+        const back = c.back.trim();
+        if (!front || !back) continue;
+        if (existingFronts.has(front.toLowerCase())) continue;
+        existingFronts.add(front.toLowerCase());
+        existing.unshift({
+          id: uid('fc_card'),
+          front,
+          back,
+          level: 0,
+          nextReview: nowMs,
+        });
+        added++;
+      }
+
+      db.run(
+        `INSERT INTO plugin_kv (plugin_id, key, value_json, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(plugin_id, key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+        [pluginId, key, JSON.stringify(existing), new Date().toISOString()]
+      );
+      return { added, total: existing.length };
+    }
+  );
 
   ipcMain.handle('notes:saveImage', (_e, dataUrl: string, ext = 'png'): string => {
     const base64 = dataUrl.replace(/^data:image\/\w+;base64,/, '');
@@ -964,6 +1184,94 @@ export function registerIpcHandlers(
     const fp = path.join(paths.flowchartsDir, `${id}.flowchart.json`);
     if (fs.existsSync(fp)) fs.unlinkSync(fp);
   });
+
+  ipcMain.handle('diagrams:importFlowcharts', async (): Promise<FlowchartDoc[]> => {
+    const win = opts.getMainWindow();
+    const res = await dialog.showOpenDialog(win ?? undefined!, {
+      title: '导入流程图（支持 .json / .mmd / .mermaid / .md / .txt）',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: '流程图 / Mermaid 文件', extensions: ['json', 'mmd', 'mermaid', 'md', 'txt'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return [];
+
+    const imported: FlowchartDoc[] = [];
+    const now = new Date().toISOString();
+
+    for (const srcPath of res.filePaths) {
+      const ext = path.extname(srcPath).toLowerCase();
+      const baseName =
+        path.basename(srcPath, ext).replace(/\.flowchart$/i, '').trim() || '导入流程图';
+      const raw = fs.readFileSync(srcPath, 'utf-8');
+      let title = baseName;
+      let nodes: FlowchartDoc['nodes'] = [];
+      let edges: FlowchartDoc['edges'] = [];
+
+      if (ext === '.json') {
+        const parsed = JSON.parse(raw) as Partial<FlowchartDoc>;
+        if (!Array.isArray(parsed.nodes)) {
+          throw new Error(`文件 ${path.basename(srcPath)} 缺少有效的 nodes 数组`);
+        }
+        title = parsed.title?.trim() || baseName;
+        nodes = parsed.nodes;
+        edges = Array.isArray(parsed.edges) ? parsed.edges : [];
+      } else {
+        const parsed = mermaidToFlowchart(raw);
+        if (parsed.nodes.length === 0) {
+          throw new Error(`未能从 ${path.basename(srcPath)} 中解析到 Mermaid 流程图节点`);
+        }
+        nodes = parsed.nodes;
+        edges = parsed.edges;
+      }
+
+      const id = uid('fc');
+      const saved: FlowchartDoc = {
+        id,
+        title,
+        nodes,
+        edges,
+        createdAt: now,
+        updatedAt: now,
+      };
+      fs.writeFileSync(
+        path.join(paths.flowchartsDir, `${id}.flowchart.json`),
+        JSON.stringify(saved, null, 2),
+        'utf-8'
+      );
+      imported.push(saved);
+    }
+
+    return imported;
+  });
+
+  ipcMain.handle(
+    'diagrams:exportFlowchart',
+    async (
+      _e,
+      input: { doc: FlowchartDoc; format: 'json' | 'mmd'; mermaidText?: string }
+    ): Promise<{ canceled?: boolean; filePath?: string }> => {
+      const win = opts.getMainWindow();
+      const safeName = (input.doc.title || '流程图').replace(/[\\/:*?"<>|]/g, '_');
+      const isMmd = input.format === 'mmd';
+      const res = await dialog.showSaveDialog(win ?? undefined!, {
+        title: isMmd ? '导出 Mermaid 流程图 (.mmd)' : '导出流程图 JSON (.flowchart.json)',
+        defaultPath: isMmd ? `${safeName}.mmd` : `${safeName}.flowchart.json`,
+        filters: [
+          isMmd
+            ? { name: 'Mermaid Flowchart', extensions: ['mmd', 'md'] }
+            : { name: 'QuietSill Flowchart JSON', extensions: ['json'] },
+        ],
+      });
+      if (res.canceled || !res.filePath) return { canceled: true };
+
+      if (isMmd) {
+        const text = input.mermaidText ?? flowchartToMermaid(input.doc.nodes, input.doc.edges, 'TD');
+        fs.writeFileSync(res.filePath, text, 'utf-8');
+      } else {
+        fs.writeFileSync(res.filePath, JSON.stringify(input.doc, null, 2), 'utf-8');
+      }
+      return { filePath: res.filePath };
+    }
+  );
 
   // ---- MEDIA (WALLPAPERS & MUSIC) ----
   ipcMain.handle('media:importWallpaper', async (): Promise<WallpaperItem | null> => {
@@ -1685,4 +1993,80 @@ export function registerIpcHandlers(
   ipcMain.handle('zotero:search', (_e, query: string, limit = 30) =>
     zoteroReader.search(query, limit, loadConfig().zoteroDbPath)
   );
+
+  // ---- RECYCLE BIN (30-DAY RETENTION) ----
+  ipcMain.handle('trash:list', (): TrashSnapshot => {
+    purgeExpiredTrash();
+    const idx = readTrashNotesIndex();
+    const notes = Object.values(idx)
+      .filter((item) => fs.existsSync(path.join(paths.trashNotesDir, `${item.id}.md`)))
+      .sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+
+    const deletedTodoRows = db.all<{
+      id: string;
+      title: string;
+      description: string;
+      quadrant: number;
+      completed: number;
+      due_date: string | null;
+      recurrence?: string | null;
+      deleted_at?: string | null;
+      tags_json: string;
+      focus_minutes: number;
+      created_at: string;
+      updated_at: string;
+    }>('SELECT * FROM todos WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC');
+
+    return {
+      notes,
+      todos: mapTodoRows(deletedTodoRows),
+    };
+  });
+
+  ipcMain.handle('trash:restore', (_e, kind: 'note' | 'todo', id: string) => {
+    if (kind === 'todo') {
+      db.run('UPDATE todos SET deleted_at = NULL, updated_at = ? WHERE id = ?', [
+        new Date().toISOString(),
+        id,
+      ]);
+      return;
+    }
+    const src = path.join(paths.trashNotesDir, `${id}.md`);
+    const dest = path.join(paths.notesDir, `${id}.md`);
+    if (fs.existsSync(src)) {
+      fs.renameSync(src, dest);
+    }
+    const idx = readTrashNotesIndex();
+    delete idx[id];
+    writeTrashNotesIndex(idx);
+  });
+
+  ipcMain.handle('trash:purge', (_e, kind: 'note' | 'todo', id: string) => {
+    if (kind === 'todo') {
+      db.run('DELETE FROM todo_subtasks WHERE todo_id = ?', [id]);
+      db.run('DELETE FROM todos WHERE id = ?', [id]);
+      return;
+    }
+    const src = path.join(paths.trashNotesDir, `${id}.md`);
+    if (fs.existsSync(src)) fs.unlinkSync(src);
+    const idx = readTrashNotesIndex();
+    delete idx[id];
+    writeTrashNotesIndex(idx);
+  });
+
+  ipcMain.handle('trash:empty', () => {
+    const deletedTodos = db.all<{ id: string }>(
+      'SELECT id FROM todos WHERE deleted_at IS NOT NULL'
+    );
+    for (const r of deletedTodos) {
+      db.run('DELETE FROM todo_subtasks WHERE todo_id = ?', [r.id]);
+      db.run('DELETE FROM todos WHERE id = ?', [r.id]);
+    }
+    if (fs.existsSync(paths.trashNotesDir)) {
+      for (const f of fs.readdirSync(paths.trashNotesDir)) {
+        fs.unlinkSync(path.join(paths.trashNotesDir, f));
+      }
+    }
+    writeTrashNotesIndex({});
+  });
 }

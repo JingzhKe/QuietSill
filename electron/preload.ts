@@ -35,6 +35,12 @@ const api: QuietSillAPI = {
       ipcRenderer.on('quick-capture:saved', listener);
       return () => ipcRenderer.removeListener('quick-capture:saved', listener);
     },
+    setAutoLaunch: (enabled) => ipcRenderer.invoke('system:setAutoLaunch', enabled),
+    setQuickCaptureShortcut: (accelerator) =>
+      ipcRenderer.invoke('system:setQuickCaptureShortcut', accelerator),
+    notify: (title, body) => ipcRenderer.invoke('system:notify', title, body),
+    checkForUpdates: () => ipcRenderer.invoke('system:checkForUpdates'),
+    openExternalUrl: (url) => ipcRenderer.invoke('system:openExternalUrl', url),
   },
   checkin: {
     list: () => ipcRenderer.invoke('checkin:list'),
@@ -64,6 +70,7 @@ const api: QuietSillAPI = {
     importFiles: () => ipcRenderer.invoke('notes:importFiles'),
     exportFile: (input) => ipcRenderer.invoke('notes:exportFile', input),
     exportAllZip: () => ipcRenderer.invoke('notes:exportAllZip'),
+    pushToFlashcards: (cards) => ipcRenderer.invoke('notes:pushToFlashcards', cards),
   },
   diagrams: {
     listMindMaps: () => ipcRenderer.invoke('diagrams:listMindMaps'),
@@ -74,6 +81,8 @@ const api: QuietSillAPI = {
     listFlowcharts: () => ipcRenderer.invoke('diagrams:listFlowcharts'),
     saveFlowchart: (doc) => ipcRenderer.invoke('diagrams:saveFlowchart', doc),
     removeFlowchart: (id) => ipcRenderer.invoke('diagrams:removeFlowchart', id),
+    importFlowcharts: () => ipcRenderer.invoke('diagrams:importFlowcharts'),
+    exportFlowchart: (input) => ipcRenderer.invoke('diagrams:exportFlowchart', input),
   },
   media: {
     importWallpaper: () => ipcRenderer.invoke('media:importWallpaper'),
@@ -125,6 +134,12 @@ const api: QuietSillAPI = {
   zotero: {
     status: () => ipcRenderer.invoke('zotero:status'),
     search: (query, limit) => ipcRenderer.invoke('zotero:search', query, limit),
+  },
+  trash: {
+    list: () => ipcRenderer.invoke('trash:list'),
+    restore: (kind, id) => ipcRenderer.invoke('trash:restore', kind, id),
+    purge: (kind, id) => ipcRenderer.invoke('trash:purge', kind, id),
+    empty: () => ipcRenderer.invoke('trash:empty'),
   },
 };
 

@@ -6,6 +6,7 @@ import {
   Menu,
   nativeImage,
   net,
+  Notification,
   protocol,
   Tray,
 } from 'electron';
@@ -49,6 +50,91 @@ let tray: Tray | null = null;
 let db: WorkbenchDatabase | null = null;
 let isQuitting = false;
 let latestFloatingState: FloatingTimerPayload | null = null;
+let currentQuickShortcut: string | null = null;
+
+function registerQuickCaptureShortcut(
+  accelerator: string
+): { ok: boolean; activeShortcut: string; error?: string } {
+  const cleaned = accelerator.trim() || 'Alt+Space';
+  const prev = currentQuickShortcut;
+  if (prev) {
+    try {
+      globalShortcut.unregister(prev);
+    } catch {}
+    currentQuickShortcut = null;
+  }
+
+  try {
+    if (globalShortcut.register(cleaned, () => toggleQuickCaptureWindow())) {
+      currentQuickShortcut = cleaned;
+      return { ok: true, activeShortcut: cleaned };
+    }
+  } catch (err) {
+    // Restore previous shortcut if syntax was invalid
+    if (prev) {
+      try {
+        if (globalShortcut.register(prev, () => toggleQuickCaptureWindow())) {
+          currentQuickShortcut = prev;
+        }
+      } catch {}
+    }
+    return {
+      ok: false,
+      activeShortcut: currentQuickShortcut ?? prev ?? 'Alt+Space',
+      error: err instanceof Error ? err.message : '快捷键格式无效或已被系统占用',
+    };
+  }
+
+  // Occupied by another app — restore previous or try fallback
+  const fallback = prev || 'CommandOrControl+Shift+Space';
+  try {
+    if (globalShortcut.register(fallback, () => toggleQuickCaptureWindow())) {
+      currentQuickShortcut = fallback;
+    }
+  } catch {}
+  return {
+    ok: false,
+    activeShortcut: currentQuickShortcut ?? fallback,
+    error: `快捷键「${cleaned}」已被其他软件占用，请换一个组合键`,
+  };
+}
+
+function applyAutoLaunch(enabled: boolean): { enabled: boolean; supported: boolean } {
+  if (process.platform !== 'win32' && process.platform !== 'darwin') {
+    return { enabled: false, supported: false };
+  }
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: enabled,
+      args: enabled ? ['--hidden'] : [],
+    });
+    return { enabled, supported: true };
+  } catch {
+    return { enabled: false, supported: false };
+  }
+}
+
+function sendDesktopNotification(title: string, body: string): boolean {
+  try {
+    if (!Notification.isSupported()) return false;
+    const iconPath = resolveIconPath();
+    const n = new Notification({
+      title,
+      body,
+      icon: fs.existsSync(iconPath) ? iconPath : undefined,
+      silent: false,
+    });
+    n.on('click', () => {
+      if (!mainWindow) mainWindow = createMainWindow();
+      mainWindow.show();
+      mainWindow.focus();
+    });
+    n.show();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function resolveIconPath(): string {
   const candidates = [
@@ -69,12 +155,13 @@ function getRendererEntry(hash = ''): { isDev: boolean; url: string } {
   return { isDev: false, url: hash ? `${fileUrl}#${hash}` : fileUrl };
 }
 
-function createMainWindow(): BrowserWindow {
+function createMainWindow(startHidden = false): BrowserWindow {
   const win = new BrowserWindow({
     width: 1320,
     height: 840,
     minWidth: 980,
     minHeight: 640,
+    show: !startHidden,
     title: 'QuietSill · 静窗专注工作台',
     icon: resolveIconPath(),
     backgroundColor: '#f8fafc',
@@ -315,6 +402,9 @@ if (!gotLock) {
       getMainWindow: () => mainWindow,
       toggleFloatingTimer: toggleFloatingTimerWindow,
       toggleQuickCapture: toggleQuickCaptureWindow,
+      setQuickCaptureShortcut: registerQuickCaptureShortcut,
+      setAutoLaunch: applyAutoLaunch,
+      notify: sendDesktopNotification,
     });
 
     ipcMain.on('floating:sync', (_e, payload: FloatingTimerPayload) => {
@@ -343,16 +433,15 @@ if (!gotLock) {
       }
     );
 
-    mainWindow = createMainWindow();
+    const startHidden = process.argv.includes('--hidden');
+    mainWindow = createMainWindow(startHidden);
     setupTray();
 
     // Register Global Quick Capture shortcut (try configured shortcut, fallback to Ctrl+Shift+Space)
     const desired = loadConfig().quickCaptureShortcut || 'Alt+Space';
-    const registered =
-      globalShortcut.register(desired, () => toggleQuickCaptureWindow()) ||
-      globalShortcut.register('CommandOrControl+Shift+Space', () => toggleQuickCaptureWindow());
-    if (!registered) {
-      console.warn('[shortcut] Could not register quick capture shortcut');
+    const reg = registerQuickCaptureShortcut(desired);
+    if (!reg.ok) {
+      console.warn('[shortcut]', reg.error ?? 'Could not register quick capture shortcut');
     }
   });
 

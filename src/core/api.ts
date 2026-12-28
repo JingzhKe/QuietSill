@@ -16,11 +16,12 @@ const DEFAULT_FALLBACK_CONFIG: AppConfig = {
   modules: [
     { id: 'pomodoro', enabled: true, order: 0 },
     { id: 'timeblock', enabled: true, order: 1 },
-    { id: 'checkin', enabled: true, order: 2 },
-    { id: 'todos', enabled: true, order: 3 },
-    { id: 'notes', enabled: true, order: 4 },
-    { id: 'mindmap', enabled: true, order: 5 },
-    { id: 'flowchart', enabled: true, order: 6 },
+    { id: 'calendar', enabled: true, order: 2 },
+    { id: 'checkin', enabled: true, order: 3 },
+    { id: 'todos', enabled: true, order: 4 },
+    { id: 'notes', enabled: true, order: 5 },
+    { id: 'mindmap', enabled: true, order: 6 },
+    { id: 'flowchart', enabled: true, order: 7 },
   ],
   activeWallpaperId: 'study-snow',
   customWallpapers: [],
@@ -90,6 +91,22 @@ function createBrowserFallbackApi(): QuietSillAPI {
       setDndActive: async () => ({ active: false, supported: false, mutedApps: [] }),
       toggleQuickCapture: async () => false,
       onQuickCaptureSaved: () => () => {},
+      setAutoLaunch: async (enabled) => ({ enabled, supported: false }),
+      setQuickCaptureShortcut: async (accelerator) => ({ ok: true, activeShortcut: accelerator }),
+      notify: async () => false,
+      checkForUpdates: async () => ({
+        currentVersion: '1.0.3',
+        latestVersion: '1.0.3',
+        hasUpdate: false,
+        releaseName: '',
+        releaseUrl: 'https://github.com/JingzhKe/QuietSill/releases',
+        publishedAt: '',
+        notes: '',
+        assets: [],
+      }),
+      openExternalUrl: async (url) => {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      },
     },
     checkin: {
       list: async () => readLS<CheckinRecord[]>('checkins', []),
@@ -246,6 +263,7 @@ function createBrowserFallbackApi(): QuietSillAPI {
       importFiles: async () => [],
       exportFile: async () => ({ canceled: true }),
       exportAllZip: async () => ({ canceled: true }),
+      pushToFlashcards: async (cards) => ({ added: cards.length, total: cards.length }),
     },
     diagrams: {
       listMindMaps: async () => readLS<MindMapDoc[]>('mindmaps', []),
@@ -297,6 +315,8 @@ function createBrowserFallbackApi(): QuietSillAPI {
           readLS<FlowchartDoc[]>('flowcharts', []).filter((f) => f.id !== id)
         );
       },
+      importFlowcharts: async () => [],
+      exportFlowchart: async () => ({ canceled: true }),
     },
     media: {
       importWallpaper: async () => null,
@@ -349,6 +369,12 @@ function createBrowserFallbackApi(): QuietSillAPI {
     zotero: {
       status: async () => ({ available: false, dbPath: '', sizeMb: 0, lastModified: '' }),
       search: async () => [],
+    },
+    trash: {
+      list: async () => ({ notes: [], todos: [] }),
+      restore: async () => {},
+      purge: async () => {},
+      empty: async () => {},
     },
   };
 }

@@ -3,6 +3,7 @@ import {
   BookTemplate,
   CalendarCheck,
   CalendarClock,
+  CalendarDays,
   CheckSquare,
   FileText,
   GitBranch,
@@ -21,6 +22,7 @@ const STATIC_ACTIONS: Array<{ id: string; title: string; subtitle: string; view:
   { id: 'nav-dashboard', title: '概览首页', subtitle: '工作台总览与今日数据', view: 'dashboard' },
   { id: 'nav-pomodoro', title: '4K 沉浸自习室 & 番茄钟', subtitle: '进入专注倒计时与白噪音混音', view: 'pomodoro' },
   { id: 'nav-timeblock', title: '今日时间块规划', subtitle: '07:00-23:00 时间轴排程与实际专注对比', view: 'timeblock' },
+  { id: 'nav-calendar', title: '月/周日程总览', subtitle: '整合倒数日、截止待办与每日专注时长', view: 'calendar' },
   { id: 'nav-checkin', title: '每日签到与热力图', subtitle: '打卡心情、学习感悟与连续记录', view: 'checkin' },
   { id: 'nav-todos', title: '四象限待办清单', subtitle: '任务拆分、完成度与专注时长', view: 'todos' },
   { id: 'nav-notes', title: '双链知识笔记', subtitle: 'Markdown、LaTeX 公式与双向链接', view: 'notes' },
@@ -104,6 +106,7 @@ export const CommandPalette: React.FC = () => {
     if (hit.kind === 'plugin') return <Puzzle className="h-4 w-4 text-pink-500" />;
     if (hit.targetView === 'pomodoro') return <Timer className="h-4 w-4 text-accent" />;
     if (hit.targetView === 'timeblock') return <CalendarClock className="h-4 w-4 text-sky-500" />;
+    if (hit.targetView === 'calendar') return <CalendarDays className="h-4 w-4 text-indigo-500" />;
     if (hit.targetView === 'checkin') return <CalendarCheck className="h-4 w-4 text-emerald-500" />;
     if (hit.targetView === 'settings') return <Settings className="h-4 w-4 text-ink-muted" />;
     return <Home className="h-4 w-4 text-accent" />;

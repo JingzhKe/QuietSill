@@ -28,6 +28,7 @@ export const PomodoroView: React.FC = () => {
   const immersiveMode = useAppStore((s) => s.immersiveMode);
   const setImmersiveMode = useAppStore((s) => s.setImmersiveMode);
   const toggleFloatingTimer = useAppStore((s) => s.toggleFloatingTimer);
+  const isSplitMode = useAppStore((s) => Boolean(s.splitView) && !s.immersiveMode);
 
   const wallpaper = useMemo(() => {
     const all = [...BUILTIN_WALLPAPERS, ...(config?.customWallpapers ?? [])];
@@ -123,50 +124,67 @@ export const PomodoroView: React.FC = () => {
 
       {/* Top Floating Capsule Bar */}
       <div
-        className={`absolute left-5 right-5 top-5 z-20 flex flex-wrap items-center justify-between gap-3 transition-opacity duration-500 ${
-          immersiveMode && !showHud ? 'pointer-events-none opacity-0' : 'opacity-100'
-        }`}
+        className={`absolute z-20 flex items-center justify-between gap-2 transition-opacity duration-500 ${
+          isSplitMode ? 'left-3 right-3 top-3' : 'left-5 right-5 top-5 flex-wrap gap-3'
+        } ${immersiveMode && !showHud ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
       >
-        <div className="liquid-glass flex items-center gap-3 rounded-2xl px-4 py-2 text-xs">
-          <span className="font-semibold text-white">{wallpaper.name}</span>
+        <div
+          className={`liquid-glass flex min-w-0 items-center rounded-2xl text-xs ${
+            isSplitMode ? 'gap-2 px-3 py-1.5' : 'gap-3 px-4 py-2'
+          }`}
+        >
+          <span className="truncate font-semibold text-white">{wallpaper.name}</span>
           <span className="text-white/40">|</span>
-          <span className="text-white/80">
-            今日已专注 <strong className="text-sky-300">{todayMinutes}</strong> 分钟 ·{' '}
-            {todayCount} 周期
+          <span className="shrink-0 whitespace-nowrap text-white/80">
+            {isSplitMode ? (
+              <>
+                <strong className="text-sky-300">{todayMinutes}</strong>m · {todayCount}次
+              </>
+            ) : (
+              <>
+                今日已专注 <strong className="text-sky-300">{todayMinutes}</strong> 分钟 ·{' '}
+                {todayCount} 周期
+              </>
+            )}
           </span>
         </div>
 
-        <div className="liquid-glass flex items-center gap-1.5 rounded-2xl p-1.5">
+        <div className="liquid-glass flex shrink-0 items-center gap-1 rounded-2xl p-1">
           <button
             onClick={() => void toggleDnd()}
-            className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition ${
+            title={dndStatus.active ? '关闭勿扰静音' : '开启 Windows 勿扰静音'}
+            className={`flex items-center gap-1.5 rounded-xl text-xs font-medium transition ${
+              isSplitMode ? 'p-1.5' : 'px-3 py-1.5'
+            } ${
               dndStatus.active
                 ? 'bg-amber-400/25 text-amber-200'
                 : 'text-white/85 hover:bg-white/15'
             }`}
           >
             <BellOff className="h-3.5 w-3.5" />
-            {dndStatus.active ? '勿扰静音中' : '勿扰静音'}
+            {!isSplitMode && (dndStatus.active ? '勿扰静音中' : '勿扰静音')}
           </button>
 
           <button
             onClick={() => setDrawer((d) => (d === 'scene' ? 'none' : 'scene'))}
-            className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition ${
-              drawer === 'scene' ? 'bg-white text-slate-900' : 'text-white/85 hover:bg-white/15'
-            }`}
+            title="场景壁纸"
+            className={`flex items-center gap-1.5 rounded-xl text-xs font-medium transition ${
+              isSplitMode ? 'p-1.5' : 'px-3 py-1.5'
+            } ${drawer === 'scene' ? 'bg-white text-slate-900' : 'text-white/85 hover:bg-white/15'}`}
           >
             <ImageIcon className="h-3.5 w-3.5" />
-            场景壁纸
+            {!isSplitMode && '场景壁纸'}
           </button>
 
           <button
             onClick={() => setDrawer((d) => (d === 'audio' ? 'none' : 'audio'))}
-            className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition ${
-              drawer === 'audio' ? 'bg-white text-slate-900' : 'text-white/85 hover:bg-white/15'
-            }`}
+            title="白噪音 / 音乐"
+            className={`flex items-center gap-1.5 rounded-xl text-xs font-medium transition ${
+              isSplitMode ? 'p-1.5' : 'px-3 py-1.5'
+            } ${drawer === 'audio' ? 'bg-white text-slate-900' : 'text-white/85 hover:bg-white/15'}`}
           >
             <Music className="h-3.5 w-3.5" />
-            白噪音 / 音乐
+            {!isSplitMode && '白噪音 / 音乐'}
           </button>
 
           <button
@@ -174,7 +192,7 @@ export const PomodoroView: React.FC = () => {
             title="打开置顶悬浮迷你计时窗"
             className="rounded-xl p-1.5 text-white/85 transition hover:bg-white/15"
           >
-            <PictureInPicture2 className="h-4 w-4" />
+            <PictureInPicture2 className="h-3.5 w-3.5" />
           </button>
 
           <button
@@ -182,18 +200,18 @@ export const PomodoroView: React.FC = () => {
             title={immersiveMode ? '退出全屏自习室 (Esc)' : '进入全屏沉浸自习室'}
             className="rounded-xl p-1.5 text-white/85 transition hover:bg-white/15"
           >
-            {immersiveMode ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            {immersiveMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
           </button>
         </div>
       </div>
 
       {/* Central Liquid-Glass Timer HUD */}
-      <div className="relative z-10 flex flex-col items-center">
+      <div className="relative z-10 flex flex-col items-center px-3">
         {/* Mode & Phase Pill */}
         <div
-          className={`mb-5 flex items-center gap-2 transition-opacity duration-500 ${
-            immersiveMode && !showHud ? 'opacity-0' : 'opacity-100'
-          }`}
+          className={`flex flex-wrap items-center justify-center gap-2 transition-opacity duration-500 ${
+            isSplitMode ? 'mb-3.5' : 'mb-5'
+          } ${immersiveMode && !showHud ? 'opacity-0' : 'opacity-100'}`}
         >
           <div className="liquid-glass flex rounded-full p-1 text-xs font-medium">
             <button
@@ -232,7 +250,11 @@ export const PomodoroView: React.FC = () => {
         </div>
 
         {/* Progress Ring & Digital Time */}
-        <div className="liquid-glass relative flex h-[290px] w-[290px] flex-col items-center justify-center rounded-full">
+        <div
+          className={`liquid-glass relative flex flex-col items-center justify-center rounded-full transition-all ${
+            isSplitMode ? 'h-[232px] w-[232px]' : 'h-[290px] w-[290px]'
+          }`}
+        >
           <svg className="absolute inset-0 h-full w-full -rotate-90" viewBox="0 0 290 290">
             <circle
               cx="145"
@@ -256,7 +278,7 @@ export const PomodoroView: React.FC = () => {
             />
           </svg>
 
-          <span className="text-xs font-medium uppercase tracking-[0.22em] text-white/75">
+          <span className="text-[11px] font-medium uppercase tracking-[0.22em] text-white/75">
             {mode === 'stopwatch'
               ? 'DEEP FLOW'
               : phase === 'work'
@@ -266,7 +288,11 @@ export const PomodoroView: React.FC = () => {
               : 'LONG BREAK'}
           </span>
 
-          <div className="mt-1 font-mono text-6xl font-bold tracking-tight drop-shadow">
+          <div
+            className={`mt-1 font-mono font-bold tracking-tight drop-shadow ${
+              isSplitMode ? 'text-5xl' : 'text-6xl'
+            }`}
+          >
             {formattedTime}
           </div>
 

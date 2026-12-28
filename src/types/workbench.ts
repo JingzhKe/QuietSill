@@ -2,6 +2,7 @@ export type CoreModuleId =
   | 'checkin'
   | 'pomodoro'
   | 'timeblock'
+  | 'calendar'
   | 'todos'
   | 'notes'
   | 'mindmap'
@@ -59,6 +60,8 @@ export interface CustomSoundTrack {
   presetKey?: 'lofi-piano' | 'rain-rhodes' | 'alpine-drone' | 'midnight-chimes';
 }
 
+export type PomodoroChimePreset = 'bell' | 'zen' | 'crystal' | 'chime';
+
 export interface PomodoroSettings {
   workMinutes: number;
   shortBreakMinutes: number;
@@ -67,6 +70,8 @@ export interface PomodoroSettings {
   autoEnterImmersive: boolean;
   autoEnableDnd: boolean;
   soundOnFinish: boolean;
+  desktopNotification?: boolean;
+  chimePreset?: PomodoroChimePreset;
 }
 
 export interface AppConfig {
@@ -81,6 +86,7 @@ export interface AppConfig {
   pomodoro: PomodoroSettings;
   dndTargets: string[];
   minimizeToTray: boolean;
+  autoLaunch?: boolean;
   sidebarCollapsed: boolean;
   quickCaptureShortcut?: string;
   zoteroDbPath?: string;
@@ -107,6 +113,8 @@ export interface CheckinStats {
 
 export type TodoQuadrant = 1 | 2 | 3 | 4; // 1:重要紧急 2:重要不紧急 3:紧急不重要 4:不重要不紧急
 
+export type TodoRecurrence = 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly';
+
 export interface TodoSubtask {
   id: string;
   todoId: string;
@@ -122,11 +130,38 @@ export interface TodoItem {
   quadrant: TodoQuadrant;
   completed: boolean;
   dueDate: string | null;
+  recurrence?: TodoRecurrence;
+  deletedAt?: string | null;
   tags: string[];
   focusMinutes: number;
   subtasks: TodoSubtask[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface TrashedNoteItem {
+  id: string;
+  title: string;
+  folder: string;
+  excerpt: string;
+  deletedAt: string;
+}
+
+export interface TrashSnapshot {
+  notes: TrashedNoteItem[];
+  todos: TodoItem[];
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseName: string;
+  releaseUrl: string;
+  publishedAt: string;
+  notes: string;
+  assets: Array<{ name: string; downloadUrl: string; size: number }>;
+  error?: string;
 }
 
 export interface PomodoroSession {
@@ -340,6 +375,13 @@ export interface QuietSillAPI {
     setDndActive: (active: boolean) => Promise<DndStatus>;
     toggleQuickCapture: (show?: boolean) => Promise<boolean>;
     onQuickCaptureSaved: (cb: (kind: 'memo' | 'todo') => void) => () => void;
+    setAutoLaunch: (enabled: boolean) => Promise<{ enabled: boolean; supported: boolean }>;
+    setQuickCaptureShortcut: (
+      accelerator: string
+    ) => Promise<{ ok: boolean; activeShortcut: string; error?: string }>;
+    notify: (title: string, body: string) => Promise<boolean>;
+    checkForUpdates: () => Promise<UpdateCheckResult>;
+    openExternalUrl: (url: string) => Promise<void>;
   };
   checkin: {
     list: () => Promise<CheckinRecord[]>;
@@ -353,6 +395,7 @@ export interface QuietSillAPI {
       description?: string;
       quadrant?: TodoQuadrant;
       dueDate?: string | null;
+      recurrence?: TodoRecurrence;
       tags?: string[];
     }) => Promise<TodoItem>;
     update: (id: string, patch: Partial<Omit<TodoItem, 'id' | 'subtasks'>>) => Promise<TodoItem>;
@@ -380,6 +423,9 @@ export interface QuietSillAPI {
       format: 'md' | 'html' | 'pdf';
     }) => Promise<{ canceled?: boolean; filePath?: string }>;
     exportAllZip: () => Promise<{ canceled?: boolean; filePath?: string }>;
+    pushToFlashcards: (
+      cards: Array<{ front: string; back: string }>
+    ) => Promise<{ added: number; total: number }>;
   };
   diagrams: {
     listMindMaps: () => Promise<MindMapDoc[]>;
@@ -395,6 +441,12 @@ export interface QuietSillAPI {
       doc: Partial<FlowchartDoc> & { title: string; nodes: FlowchartDoc['nodes']; edges: FlowchartDoc['edges'] }
     ) => Promise<FlowchartDoc>;
     removeFlowchart: (id: string) => Promise<void>;
+    importFlowcharts: () => Promise<FlowchartDoc[]>;
+    exportFlowchart: (input: {
+      doc: FlowchartDoc;
+      format: 'json' | 'mmd';
+      mermaidText?: string;
+    }) => Promise<{ canceled?: boolean; filePath?: string }>;
   };
   media: {
     importWallpaper: () => Promise<WallpaperItem | null>;
@@ -458,6 +510,12 @@ export interface QuietSillAPI {
   zotero: {
     status: () => Promise<ZoteroStatus>;
     search: (query: string, limit?: number) => Promise<ZoteroItemHit[]>;
+  };
+  trash: {
+    list: () => Promise<TrashSnapshot>;
+    restore: (kind: 'note' | 'todo', id: string) => Promise<void>;
+    purge: (kind: 'note' | 'todo', id: string) => Promise<void>;
+    empty: () => Promise<void>;
   };
 }
 

@@ -426,10 +426,65 @@ class AmbientAudioEngine {
     return this.currentTrack;
   }
 
-  playBellChime(): void {
+  playBellChime(preset: 'bell' | 'zen' | 'crystal' | 'chime' = 'bell'): void {
     try {
       const ctx = this.ensureContext();
       const now = ctx.currentTime;
+
+      if (preset === 'zen') {
+        // Warm wooden-block / singing bowl double tap
+        [396, 528].forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(freq, now + i * 0.28);
+          gain.gain.setValueAtTime(0.0001, now + i * 0.28);
+          gain.gain.linearRampToValueAtTime(0.22, now + i * 0.28 + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.28 + 1.4);
+          osc.connect(gain).connect(ctx.destination);
+          osc.start(now + i * 0.28);
+          osc.stop(now + i * 0.28 + 1.5);
+        });
+        return;
+      }
+
+      if (preset === 'crystal') {
+        // Ascending Cmaj9 arpeggio
+        [523.25, 659.25, 783.99, 1046.5, 1174.66].forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          const start = now + i * 0.1;
+          osc.frequency.setValueAtTime(freq, start);
+          gain.gain.setValueAtTime(0.0001, start);
+          gain.gain.linearRampToValueAtTime(0.14, start + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, start + 1.3);
+          osc.connect(gain).connect(ctx.destination);
+          osc.start(start);
+          osc.stop(start + 1.35);
+        });
+        return;
+      }
+
+      if (preset === 'chime') {
+        // Soft wind-chime shimmer
+        [659.25, 880, 987.77, 1318.5].forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          const start = now + i * 0.18;
+          osc.frequency.setValueAtTime(freq, start);
+          gain.gain.setValueAtTime(0.0001, start);
+          gain.gain.linearRampToValueAtTime(0.12, start + 0.04);
+          gain.gain.exponentialRampToValueAtTime(0.0001, start + 1.8);
+          osc.connect(gain).connect(ctx.destination);
+          osc.start(start);
+          osc.stop(start + 1.9);
+        });
+        return;
+      }
+
+      // Default 'bell' — resonant Tibetan bell harmonic triad
       [528, 792, 1056].forEach((freq, i) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();

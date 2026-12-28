@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bold,
+  BookOpen,
   BookTemplate,
   Code2,
   Download,
@@ -10,31 +11,62 @@ import {
   Link2,
   List,
   ListChecks,
+  Network,
+  PanelLeft,
+  PanelRight,
   Pin,
   Search,
   Share2,
+  Sparkles,
   SplitSquareVertical,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import 'katex/dist/katex.min.css';
+import { TrashModal } from '@/components/common/TrashModal';
 import { getApi } from '@/core/api';
+import { markdownToMindMap } from '@/modules/mindmap/markdownBridge';
 import { useAppStore } from '@/store/useAppStore';
 import type { NoteDoc, NoteMeta } from '@/types/workbench';
 import { extractOutline, extractWikiLinks, markdownToHtml } from './markdownCodec';
+import { extractFlashcardsFromMarkdown, type ExtractedFlashcard } from './noteConverters';
 import { NoteGraphView } from './NoteGraphView';
 import { SnippetsModal } from './SnippetsModal';
+import { ZoteroCiteModal } from './ZoteroCiteModal';
 
 export const NotesView: React.FC = () => {
   const focusEntityId = useAppStore((s) => s.focusEntityId);
   const pushToast = useAppStore((s) => s.pushToast);
+  const setActiveView = useAppStore((s) => s.setActiveView);
+  const isSplitMode = useAppStore((s) => Boolean(s.splitView));
 
   const [metas, setMetas] = useState<NoteMeta[]>([]);
   const [activeNote, setActiveNote] = useState<NoteDoc | null>(null);
   const [filter, setFilter] = useState('');
   const [editorMode, setEditorMode] = useState<'split' | 'edit' | 'preview' | 'graph'>('split');
+  const [showListDrawer, setShowListDrawer] = useState(!isSplitMode);
+  const [showOutlineDrawer, setShowOutlineDrawer] = useState(!isSplitMode);
   const [slashOpen, setSlashOpen] = useState(false);
+
+  // Automatically adopt clean single-column layout when inside a Split-Pane so text never gets crushed
+  useEffect(() => {
+    if (isSplitMode) {
+      setShowListDrawer(false);
+      setShowOutlineDrawer(false);
+      setEditorMode((cur) => (cur === 'split' ? 'edit' : cur));
+    } else {
+      setShowListDrawer(true);
+      setShowOutlineDrawer(true);
+    }
+  }, [isSplitMode]);
   const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [zoteroOpen, setZoteroOpen] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [flashcardModalOpen, setFlashcardModalOpen] = useState(false);
+  const [flashcardDrafts, setFlashcardDrafts] = useState<
+    Array<ExtractedFlashcard & { checked: boolean }>
+  >([]);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [dirty, setDirty] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -123,7 +155,53 @@ export const NotesView: React.FC = () => {
     await getApi().notes.remove(id);
     setActiveNote(null);
     await refreshList();
-    pushToast('已删除笔记', 'info');
+    pushToast('已移入回收站（30 天内可还原）', 'info');
+  };
+
+  const handleOpenFlashcardConvert = () => {
+    if (!activeNote) return;
+    const ta = textareaRef.current;
+    const selection =
+      ta && ta.selectionEnd > ta.selectionStart
+        ? activeNote.content.slice(ta.selectionStart, ta.selectionEnd)
+        : '';
+    const extracted = extractFlashcardsFromMarkdown(activeNote.title, activeNote.content, selection);
+    if (extracted.length === 0) {
+      pushToast('当前笔记暂无可提取的闪卡内容，可先写几段标题或要点', 'error');
+      return;
+    }
+    setFlashcardDrafts(extracted.map((c) => ({ ...c, checked: true })));
+    setFlashcardModalOpen(true);
+  };
+
+  const handleConfirmPushFlashcards = async (jumpToPlugin = false) => {
+    const selected = flashcardDrafts
+      .filter((c) => c.checked && c.front.trim() && c.back.trim())
+      .map(({ front, back }) => ({ front: front.trim(), back: back.trim() }));
+    if (selected.length === 0) {
+      pushToast('请至少勾选 1 张有效闪卡', 'error');
+      return;
+    }
+    const res = await getApi().notes.pushToFlashcards(selected);
+    setFlashcardModalOpen(false);
+    pushToast(`已导入 ${res.added} 张新闪卡（卡组总计 ${res.total} 张）`, 'success');
+    if (jumpToPlugin) {
+      setActiveView('plugin:ebbinghaus-flashcards');
+    }
+  };
+
+  const handleConvertToMindMap = async () => {
+    if (!activeNote) return;
+    const root = markdownToMindMap(activeNote.content);
+    if (!root.text || root.text === '中心主题') {
+      root.text = activeNote.title;
+    }
+    const created = await getApi().diagrams.saveMindMap({
+      title: `${activeNote.title} · 导图`,
+      root,
+    });
+    pushToast(`已由笔记生成思维导图「${created.title}」`, 'success');
+    setActiveView('mindmap', created.id);
   };
 
   const insertAtCursor = (snippet: string) => {
@@ -223,9 +301,14 @@ export const NotesView: React.FC = () => {
   ];
 
   return (
-    <div className="flex h-full overflow-hidden">
-      {/* Left Note List */}
-      <aside className="flex w-[250px] shrink-0 flex-col border-r border-line bg-surface-elevated">
+    <div className="relative flex h-full overflow-hidden">
+      {/* Left Note List (static sidebar in normal mode; overlay drawer in split mode) */}
+      {showListDrawer && (
+      <aside
+        className={`flex w-[248px] shrink-0 flex-col border-r border-line bg-surface-elevated ${
+          isSplitMode ? 'absolute inset-y-0 left-0 z-30 shadow-2xl' : ''
+        }`}
+      >
         <div className="flex items-center justify-between border-b border-line p-3">
           <span className="text-sm font-bold">知识笔记 ({metas.length})</span>
           <div className="flex items-center gap-1.5">
@@ -243,6 +326,15 @@ export const NotesView: React.FC = () => {
             >
               <FilePlus className="h-3.5 w-3.5" /> 新建
             </button>
+            {isSplitMode && (
+              <button
+                onClick={() => setShowListDrawer(false)}
+                title="收起列表"
+                className="rounded-lg p-1 text-ink-muted hover:bg-surface-muted"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -265,7 +357,12 @@ export const NotesView: React.FC = () => {
               onClick={() =>
                 void getApi()
                   .notes.get(m.id)
-                  .then((doc) => doc && setActiveNote(doc))
+                  .then((doc) => {
+                    if (doc) {
+                      setActiveNote(doc);
+                      if (isSplitMode) setShowListDrawer(false);
+                    }
+                  })
               }
               className={`block w-full rounded-xl p-2.5 text-left transition ${
                 activeNote?.id === m.id
@@ -282,80 +379,179 @@ export const NotesView: React.FC = () => {
             </button>
           ))}
         </div>
+
+        <div className="border-t border-line p-2.5">
+          <button
+            onClick={() => setTrashOpen(true)}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-line bg-surface py-1.5 text-xs font-medium text-ink-muted transition hover:border-accent hover:text-ink"
+          >
+            <Trash2 className="h-3.5 w-3.5" /> 笔记与待办回收站
+          </button>
+        </div>
       </aside>
+      )}
 
       {/* Center Editor */}
       {activeNote ? (
-        <div className="flex flex-1 flex-col overflow-hidden bg-surface">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-surface">
           {/* Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-elevated px-4 py-2.5">
-            <input
-              value={activeNote.title}
-              onChange={(e) => {
-                const next = { ...activeNote, title: e.target.value };
-                setActiveNote(next);
-                triggerAutoSave(next);
-              }}
-              className="min-w-[180px] flex-1 bg-transparent text-base font-bold outline-none"
-              placeholder="输入笔记标题..."
-            />
+          <div className="space-y-1.5 border-b border-line bg-surface-elevated px-3.5 py-2">
+            {/* Row 1: Drawer toggle + Title + View Switcher */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <button
+                  onClick={() => setShowListDrawer((v) => !v)}
+                  title={showListDrawer ? '收起笔记列表' : '展开笔记列表'}
+                  className={`shrink-0 rounded-lg p-1.5 transition ${
+                    showListDrawer
+                      ? 'bg-accent/15 text-accent'
+                      : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
+                  }`}
+                >
+                  <PanelLeft className="h-4 w-4" />
+                </button>
+                <input
+                  value={activeNote.title}
+                  onChange={(e) => {
+                    const next = { ...activeNote, title: e.target.value };
+                    setActiveNote(next);
+                    triggerAutoSave(next);
+                  }}
+                  className="min-w-0 flex-1 truncate bg-transparent text-sm font-bold outline-none sm:text-base"
+                  placeholder="输入笔记标题..."
+                />
+              </div>
 
-            <div className="flex items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1">
+                <div className="flex shrink-0 rounded-lg border border-line p-0.5 text-[11px]">
+                  <button
+                    onClick={() => setEditorMode('edit')}
+                    className={`whitespace-nowrap rounded px-2 py-1 ${
+                      editorMode === 'edit' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    编辑
+                  </button>
+                  {!isSplitMode && (
+                    <button
+                      onClick={() => setEditorMode('split')}
+                      className={`flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 ${
+                        editorMode === 'split' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      <SplitSquareVertical className="h-3 w-3" /> 双栏
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setEditorMode('preview')}
+                    className={`flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 ${
+                      editorMode === 'preview' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    <Eye className="h-3 w-3" /> 阅读
+                  </button>
+                  <button
+                    onClick={() => setEditorMode('graph')}
+                    className={`flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 ${
+                      editorMode === 'graph' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    <Share2 className="h-3 w-3" /> 图谱
+                  </button>
+                </div>
+
+                <button
+                  onClick={() => setShowOutlineDrawer((v) => !v)}
+                  title={showOutlineDrawer ? '收起大纲与双链' : '展开大纲与双链'}
+                  className={`shrink-0 rounded-lg p-1.5 transition ${
+                    showOutlineDrawer
+                      ? 'bg-accent/15 text-accent'
+                      : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
+                  }`}
+                >
+                  <PanelRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Row 2: Formatting & Action Tools (clean wrap, never vertical text) */}
+            <div className="flex flex-wrap items-center gap-1">
               <button
                 onClick={() => insertAtCursor('**加粗**')}
                 title="加粗"
-                className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
+                className="shrink-0 rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
               >
                 <Bold className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => insertAtCursor('\n## ')}
                 title="标题"
-                className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
+                className="shrink-0 rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
               >
                 <Heading2 className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => insertAtCursor('\n- ')}
                 title="列表"
-                className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
+                className="shrink-0 rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
               >
                 <List className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => insertAtCursor('\n- [ ] ')}
                 title="任务列表"
-                className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
+                className="shrink-0 rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
               >
                 <ListChecks className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => insertAtCursor('\n```ts\n\n```\n')}
                 title="代码块"
-                className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
+                className="shrink-0 rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
               >
                 <Code2 className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => setSlashOpen((o) => !o)}
                 title="快捷插入菜单 (/)"
-                className="rounded-lg border border-line px-2 py-1 text-[11px] font-medium text-ink-muted hover:border-accent hover:text-ink"
+                className="shrink-0 whitespace-nowrap rounded-lg border border-line px-2 py-1 text-[11px] font-medium text-ink-muted hover:border-accent hover:text-ink"
               >
                 / 插入
               </button>
               <button
                 onClick={() => setSnippetsOpen(true)}
                 title="常用模板与文本片段库"
-                className="flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-[11px] font-medium text-ink-muted hover:border-accent hover:text-ink"
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-line px-2 py-1 text-[11px] font-medium text-ink-muted hover:border-accent hover:text-ink"
               >
-                <BookTemplate className="h-3.5 w-3.5" /> 模板库
+                <BookTemplate className="h-3.5 w-3.5" /> 模板
+              </button>
+              <button
+                onClick={() => setZoteroOpen(true)}
+                title="只读检索本机 Zotero 文献并一键插入 GB/T 7714 或 APA 引文"
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-line px-2 py-1 text-[11px] font-medium text-ink-muted hover:border-accent hover:text-ink"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-accent" /> Zotero
+              </button>
+              <button
+                onClick={handleOpenFlashcardConvert}
+                title="从选中文本或整篇笔记提取并导入艾宾浩斯记忆闪卡"
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-line px-2 py-1 text-[11px] font-medium text-ink-muted hover:border-accent hover:text-ink"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-amber-500" /> 转闪卡
+              </button>
+              <button
+                onClick={() => void handleConvertToMindMap()}
+                title="按标题与列表层级一键生成思维导图"
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-line px-2 py-1 text-[11px] font-medium text-ink-muted hover:border-accent hover:text-ink"
+              >
+                <Network className="h-3.5 w-3.5 text-violet-500" /> 转导图
               </button>
 
-              <div className="relative">
+              <div className="relative shrink-0">
                 <button
                   onClick={() => setExportMenuOpen((o) => !o)}
                   title="导出当前笔记或全部笔记"
-                  className="flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-[11px] font-medium text-ink-muted hover:border-accent hover:text-ink"
+                  className="flex items-center gap-1 whitespace-nowrap rounded-lg border border-line px-2 py-1 text-[11px] font-medium text-ink-muted hover:border-accent hover:text-ink"
                 >
                   <Download className="h-3.5 w-3.5" /> 导出
                 </button>
@@ -390,63 +586,28 @@ export const NotesView: React.FC = () => {
                 )}
               </div>
 
-              <span className="mx-1 text-line">|</span>
-
-              <div className="flex rounded-lg border border-line p-0.5 text-[11px]">
+              <div className="ml-auto flex shrink-0 items-center gap-0.5">
                 <button
-                  onClick={() => setEditorMode('edit')}
-                  className={`rounded px-2 py-1 ${
-                    editorMode === 'edit' ? 'bg-accent text-white' : 'text-ink-muted'
+                  onClick={() => {
+                    const next = { ...activeNote, pinned: !activeNote.pinned };
+                    setActiveNote(next);
+                    triggerAutoSave(next);
+                  }}
+                  title="置顶笔记"
+                  className={`rounded-lg p-1.5 ${
+                    activeNote.pinned ? 'text-accent' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
-                  编辑
+                  <Pin className="h-3.5 w-3.5" />
                 </button>
                 <button
-                  onClick={() => setEditorMode('split')}
-                  className={`flex items-center gap-1 rounded px-2 py-1 ${
-                    editorMode === 'split' ? 'bg-accent text-white' : 'text-ink-muted'
-                  }`}
+                  onClick={() => void handleDeleteNote(activeNote.id)}
+                  title="删除笔记（移入回收站）"
+                  className="rounded-lg p-1.5 text-ink-muted hover:bg-rose-500/10 hover:text-rose-500"
                 >
-                  <SplitSquareVertical className="h-3 w-3" /> 分屏
-                </button>
-                <button
-                  onClick={() => setEditorMode('preview')}
-                  className={`flex items-center gap-1 rounded px-2 py-1 ${
-                    editorMode === 'preview' ? 'bg-accent text-white' : 'text-ink-muted'
-                  }`}
-                >
-                  <Eye className="h-3 w-3" /> 阅读
-                </button>
-                <button
-                  onClick={() => setEditorMode('graph')}
-                  className={`flex items-center gap-1 rounded px-2 py-1 ${
-                    editorMode === 'graph' ? 'bg-accent text-white' : 'text-ink-muted'
-                  }`}
-                >
-                  <Share2 className="h-3 w-3" /> 图谱
+                  <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
-
-              <button
-                onClick={() => {
-                  const next = { ...activeNote, pinned: !activeNote.pinned };
-                  setActiveNote(next);
-                  triggerAutoSave(next);
-                }}
-                title="置顶笔记"
-                className={`rounded-lg p-1.5 ${
-                  activeNote.pinned ? 'text-accent' : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                <Pin className="h-3.5 w-3.5" />
-              </button>
-              <button
-                onClick={() => void handleDeleteNote(activeNote.id)}
-                title="删除笔记"
-                className="rounded-lg p-1.5 text-ink-muted hover:bg-rose-500/10 hover:text-rose-500"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
             </div>
           </div>
 
@@ -513,20 +674,43 @@ export const NotesView: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center justify-between border-t border-line bg-surface-elevated px-4 py-1.5 text-[11px] text-ink-muted">
-            <span>本地文件：notes/{activeNote.id}.md</span>
-            <span>{dirty ? '保存中...' : '已自动保存到本地'}</span>
+          <div className="flex items-center justify-between gap-3 border-t border-line bg-surface-elevated px-4 py-1.5 text-[11px] text-ink-muted">
+            <span className="truncate">本地文件：notes/{activeNote.id}.md</span>
+            <span className="shrink-0 whitespace-nowrap">{dirty ? '保存中...' : '已自动保存'}</span>
           </div>
         </div>
       ) : (
-        <div className="flex flex-1 flex-col items-center justify-center text-sm text-ink-muted">
-          <p>选择左侧笔记或新建一篇 Markdown 文档</p>
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-ink-muted">
+          <p>选择笔记或新建一篇 Markdown 文档</p>
+          {!showListDrawer && (
+            <button
+              onClick={() => setShowListDrawer(true)}
+              className="rounded-xl border border-line bg-surface-elevated px-3 py-1.5 text-xs font-medium text-ink hover:border-accent"
+            >
+              展开笔记列表
+            </button>
+          )}
         </div>
       )}
 
-      {/* Right Outline & Backlinks Panel */}
-      {activeNote && (
-        <aside className="hidden w-[230px] shrink-0 flex-col border-l border-line bg-surface-elevated p-4 xl:flex">
+      {/* Right Outline & Backlinks Panel (static in normal mode; overlay drawer in split mode) */}
+      {activeNote && showOutlineDrawer && (
+        <aside
+          className={`flex w-[224px] shrink-0 flex-col border-l border-line bg-surface-elevated p-4 overflow-y-auto ${
+            isSplitMode ? 'absolute inset-y-0 right-0 z-30 shadow-2xl' : 'hidden xl:flex'
+          }`}
+        >
+          {isSplitMode && (
+            <div className="mb-3 flex items-center justify-between border-b border-line pb-2">
+              <span className="text-xs font-bold">大纲与双向链接</span>
+              <button
+                onClick={() => setShowOutlineDrawer(false)}
+                className="rounded p-1 text-ink-muted hover:bg-surface-muted"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           <div className="mb-4">
             <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-ink-muted">
               文档大纲
@@ -600,6 +784,117 @@ export const NotesView: React.FC = () => {
         onClose={() => setSnippetsOpen(false)}
         onInsert={(content) => insertAtCursor(content)}
       />
+      <ZoteroCiteModal
+        open={zoteroOpen}
+        onClose={() => setZoteroOpen(false)}
+        onInsert={(text) => insertAtCursor(text)}
+      />
+      <TrashModal
+        open={trashOpen}
+        defaultTab="notes"
+        onClose={() => setTrashOpen(false)}
+        onRestored={(kind) => {
+          if (kind === 'note') void refreshList();
+        }}
+      />
+
+      {/* Note -> Flashcards Preview Modal */}
+      {flashcardModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
+          onClick={() => setFlashcardModalOpen(false)}
+        >
+          <div
+            className="flex max-h-[84vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-surface-elevated shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+              <div>
+                <h3 className="text-sm font-bold">🃏 从笔记一键生成艾宾浩斯记忆闪卡</h3>
+                <p className="mt-0.5 text-[11px] text-ink-muted">
+                  已自动识别标题章节、加粗术语与问答对（共 {flashcardDrafts.length} 张），可勾选或微调后导入
+                </p>
+              </div>
+              <button
+                onClick={() => setFlashcardModalOpen(false)}
+                className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-2.5 overflow-y-auto p-5">
+              {flashcardDrafts.map((c, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-start gap-2.5 rounded-xl border border-line bg-surface p-3"
+                >
+                  <input
+                    type="checkbox"
+                    checked={c.checked}
+                    onChange={(e) =>
+                      setFlashcardDrafts((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, checked: e.target.checked } : item
+                        )
+                      )
+                    }
+                    className="mt-1.5 h-4 w-4 accent-accent"
+                  />
+                  <div className="flex-1 space-y-1.5">
+                    <input
+                      value={c.front}
+                      onChange={(e) =>
+                        setFlashcardDrafts((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, front: e.target.value } : item
+                          )
+                        )
+                      }
+                      placeholder="正面问题 / 概念"
+                      className="w-full rounded-lg border border-line bg-surface-elevated px-2.5 py-1.5 text-xs font-semibold outline-none focus:border-accent"
+                    />
+                    <textarea
+                      rows={2}
+                      value={c.back}
+                      onChange={(e) =>
+                        setFlashcardDrafts((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, back: e.target.value } : item
+                          )
+                        )
+                      }
+                      placeholder="背面答案 / 要点"
+                      className="w-full rounded-lg border border-line bg-surface-elevated px-2.5 py-1.5 text-xs text-ink-muted outline-none focus:border-accent"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3">
+              <button
+                onClick={() => setFlashcardModalOpen(false)}
+                className="rounded-xl border border-line px-3.5 py-2 text-xs hover:bg-surface-muted"
+              >
+                取消
+              </button>
+              <button
+                onClick={() => void handleConfirmPushFlashcards(false)}
+                className="rounded-xl border border-accent/50 bg-accent/15 px-3.5 py-2 text-xs font-semibold text-accent hover:bg-accent hover:text-white"
+              >
+                导入闪卡库
+              </button>
+              <button
+                onClick={() => void handleConfirmPushFlashcards(true)}
+                className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:brightness-110"
+              >
+                导入并立即开始背诵
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

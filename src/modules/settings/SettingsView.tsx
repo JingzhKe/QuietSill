@@ -1,10 +1,38 @@
 import React, { useEffect, useState } from 'react';
-import { Archive, BellOff, FolderOpen, Monitor, Moon, Palette, Sun, Timer } from 'lucide-react';
+import {
+  Archive,
+  BellOff,
+  ExternalLink,
+  FolderOpen,
+  Keyboard,
+  Monitor,
+  Moon,
+  Palette,
+  RefreshCw,
+  Sun,
+  Timer,
+  Volume2,
+} from 'lucide-react';
+import { ambientAudio } from '@/core/ambientSound';
 import { getApi } from '@/core/api';
 import { THEME_PRESETS } from '@/core/themes';
 import { useAppStore } from '@/store/useAppStore';
 import { usePomodoroStore } from '@/store/usePomodoroStore';
-import type { ColorMode } from '@/types/workbench';
+import type { ColorMode, PomodoroChimePreset, UpdateCheckResult } from '@/types/workbench';
+
+const CHIME_OPTIONS: Array<{ id: PomodoroChimePreset; label: string }> = [
+  { id: 'bell', label: '颂钵清音' },
+  { id: 'zen', label: '禅意双音' },
+  { id: 'crystal', label: '水晶琶音' },
+  { id: 'chime', label: '柔和风铃' },
+];
+
+const SHORTCUT_PRESETS = [
+  'Alt+Space',
+  'CommandOrControl+Shift+Space',
+  'Alt+Shift+Q',
+  'CommandOrControl+Alt+N',
+];
 
 export const SettingsView: React.FC = () => {
   const config = useAppStore((s) => s.config);
@@ -13,21 +41,29 @@ export const SettingsView: React.FC = () => {
   const syncFromConfig = usePomodoroStore((s) => s.syncFromConfig);
 
   const [dataDir, setDataDir] = useState('');
+  const [appVersion, setAppVersion] = useState('1.0.3');
   const [dndText, setDndText] = useState('');
   const [zoteroPath, setZoteroPath] = useState('');
+  const [shortcutInput, setShortcutInput] = useState('Alt+Space');
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
 
   useEffect(() => {
     void getApi()
       .system.getInfo()
-      .then((info) => setDataDir(info.dataDir));
+      .then((info) => {
+        setDataDir(info.dataDir);
+        setAppVersion(info.version);
+      });
   }, []);
 
   useEffect(() => {
     if (config) {
       setDndText(config.dndTargets.join(', '));
       setZoteroPath(config.zoteroDbPath ?? '');
+      setShortcutInput(config.quickCaptureShortcut || 'Alt+Space');
     }
-  }, [config?.dndTargets, config?.zoteroDbPath]);
+  }, [config?.dndTargets, config?.zoteroDbPath, config?.quickCaptureShortcut]);
 
   if (!config) return null;
 
@@ -35,6 +71,50 @@ export const SettingsView: React.FC = () => {
     const res = await getApi().system.exportBackupZip();
     if (!res.canceled && res.filePath) {
       pushToast(`整库备份已导出至：${res.filePath}`, 'success');
+    }
+  };
+
+  const handleSaveShortcut = async (acc: string) => {
+    const cleaned = acc.trim();
+    if (!cleaned) return;
+    const res = await getApi().system.setQuickCaptureShortcut(cleaned);
+    if (res.ok) {
+      setShortcutInput(res.activeShortcut);
+      await updateConfig({ quickCaptureShortcut: res.activeShortcut });
+      pushToast(`全局闪念快捷键已生效：${res.activeShortcut}`, 'success');
+    } else {
+      setShortcutInput(res.activeShortcut);
+      pushToast(res.error || '快捷键注册失败，请换一个组合键', 'error');
+    }
+  };
+
+  const handleToggleAutoLaunch = async (enabled: boolean) => {
+    const res = await getApi().system.setAutoLaunch(enabled);
+    await updateConfig({ autoLaunch: res.enabled });
+    if (!res.supported) {
+      pushToast('当前平台不支持开机自启配置', 'error');
+    } else {
+      pushToast(
+        res.enabled ? '已开启开机静默自启（启动后常驻托盘）' : '已关闭开机自启',
+        'success'
+      );
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await getApi().system.checkForUpdates();
+      setUpdateInfo(info);
+      if (info.error) {
+        pushToast(`检查更新失败：${info.error}`, 'error');
+      } else if (info.hasUpdate) {
+        pushToast(`发现新版本 v${info.latestVersion}！`, 'success');
+      } else {
+        pushToast(`当前 v${info.currentVersion} 已是最新版本`, 'info');
+      }
+    } finally {
+      setCheckingUpdate(false);
     }
   };
 
@@ -186,12 +266,121 @@ export const SettingsView: React.FC = () => {
             <label className="flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
+                checked={config.pomodoro.soundOnFinish !== false}
+                onChange={(e) =>
+                  void updateConfig({
+                    pomodoro: { ...config.pomodoro, soundOnFinish: e.target.checked },
+                  })
+                }
+                className="h-4 w-4 accent-accent"
+              />
+              <span>专注或休息倒计时结束时播放柔和提示音</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={config.pomodoro.desktopNotification !== false}
+                onChange={(e) =>
+                  void updateConfig({
+                    pomodoro: { ...config.pomodoro, desktopNotification: e.target.checked },
+                  })
+                }
+                className="h-4 w-4 accent-accent"
+              />
+              <span>倒计时结束时弹出 Windows 桌面系统通知</span>
+            </label>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-ink-muted">提示音色：</span>
+              {CHIME_OPTIONS.map((opt) => {
+                const active = (config.pomodoro.chimePreset ?? 'bell') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    onClick={() => {
+                      void updateConfig({
+                        pomodoro: { ...config.pomodoro, chimePreset: opt.id },
+                      });
+                      ambientAudio.playBellChime(opt.id);
+                    }}
+                    className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs transition ${
+                      active
+                        ? 'border-accent bg-accent/15 font-semibold text-accent'
+                        : 'border-line bg-surface hover:border-accent/50'
+                    }`}
+                  >
+                    <Volume2 className="h-3 w-3" /> {opt.label}
+                  </button>
+                );
+              })}
+              <button
+                onClick={() =>
+                  void getApi().system.notify(
+                    'QuietSill 通知测试',
+                    '桌面系统通知已就绪，番茄钟结束时会准时提醒你。'
+                  )
+                }
+                className="ml-auto rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-ink-muted hover:border-accent hover:text-ink"
+              >
+                测试系统通知
+              </button>
+            </div>
+            <label className="flex cursor-pointer items-center gap-2 pt-1">
+              <input
+                type="checkbox"
                 checked={config.minimizeToTray}
                 onChange={(e) => void updateConfig({ minimizeToTray: e.target.checked })}
                 className="h-4 w-4 accent-accent"
               />
               <span>点击窗口关闭按钮时最小化到系统托盘常驻后台</span>
             </label>
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={Boolean(config.autoLaunch)}
+                onChange={(e) => void handleToggleAutoLaunch(e.target.checked)}
+                className="h-4 w-4 accent-accent"
+              />
+              <span>开机自动静默启动到系统托盘（适合全天候随时呼出闪念与番茄钟）</span>
+            </label>
+          </div>
+        </section>
+
+        {/* Global Shortcut Customizer */}
+        <section className="space-y-3 rounded-2xl border border-line bg-surface-elevated p-5">
+          <div className="flex items-center gap-2 text-base font-bold">
+            <Keyboard className="h-4 w-4 text-accent" /> 全局闪念胶囊快捷键
+          </div>
+          <p className="text-xs text-ink-muted">
+            若默认的 <code>Alt+Space</code> 与 PowerToys、Listary 等工具冲突，可直接切换预设或输入自定义 Electron 组合键（即时生效）。
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {SHORTCUT_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                onClick={() => void handleSaveShortcut(preset)}
+                className={`rounded-lg border px-2.5 py-1 font-mono text-xs transition ${
+                  shortcutInput === preset
+                    ? 'border-accent bg-accent/15 font-semibold text-accent'
+                    : 'border-line bg-surface hover:border-accent/50'
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <input
+              value={shortcutInput}
+              onChange={(e) => setShortcutInput(e.target.value)}
+              placeholder="例如 Alt+Shift+Q 或 CommandOrControl+Shift+Space"
+              className="flex-1 rounded-xl border border-line bg-surface px-3 py-2 font-mono text-xs outline-none focus:border-accent"
+            />
+            <button
+              onClick={() => void handleSaveShortcut(shortcutInput)}
+              className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white"
+            >
+              应用快捷键
+            </button>
           </div>
         </section>
 
@@ -270,6 +459,86 @@ export const SettingsView: React.FC = () => {
               <Archive className="h-4 w-4" /> 一键导出 .zip 全量备份
             </button>
           </div>
+        </section>
+
+        {/* Version & GitHub Releases Update Checker */}
+        <section className="space-y-3 rounded-2xl border border-line bg-surface-elevated p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-base font-bold">版本信息与 GitHub 在线更新</div>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                当前运行版本：<code>v{appVersion}</code> · 官方开源仓库 <code>JingzhKe/QuietSill</code>
+              </p>
+            </div>
+            <button
+              disabled={checkingUpdate}
+              onClick={() => void handleCheckUpdate()}
+              className="flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:brightness-110 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+              {checkingUpdate ? '正在检查...' : '检查 GitHub 新版本'}
+            </button>
+          </div>
+
+          {updateInfo && (
+            <div
+              className={`rounded-xl border p-3.5 text-xs ${
+                updateInfo.error
+                  ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                  : updateInfo.hasUpdate
+                  ? 'border-accent/50 bg-accent/10 text-ink'
+                  : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              {updateInfo.error ? (
+                <div>检查失败：{updateInfo.error}</div>
+              ) : updateInfo.hasUpdate ? (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-accent">
+                      发现新版本：{updateInfo.releaseName || `v${updateInfo.latestVersion}`}
+                    </span>
+                    <button
+                      onClick={() => void getApi().system.openExternalUrl(updateInfo.releaseUrl)}
+                      className="flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" /> 前往 Release 下载
+                    </button>
+                  </div>
+                  {updateInfo.notes && (
+                    <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg bg-surface p-2.5 text-[11px] text-ink-muted">
+                      {updateInfo.notes}
+                    </pre>
+                  )}
+                  {updateInfo.assets.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {updateInfo.assets.map((a) => (
+                        <button
+                          key={a.name}
+                          onClick={() => void getApi().system.openExternalUrl(a.downloadUrl)}
+                          className="rounded-lg border border-line bg-surface px-2.5 py-1 text-[11px] font-medium hover:border-accent"
+                        >
+                          下载 {a.name} ({(a.size / 1024 / 1024).toFixed(1)} MB)
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <span>
+                    当前已是最新版本（<code>v{updateInfo.currentVersion}</code>）
+                  </span>
+                  <button
+                    onClick={() => void getApi().system.openExternalUrl(updateInfo.releaseUrl)}
+                    className="flex items-center gap-1 text-xs underline opacity-80 hover:opacity-100"
+                  >
+                    查看 Releases <ExternalLink className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </section>
       </div>
     </div>

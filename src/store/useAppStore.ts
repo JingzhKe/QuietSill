@@ -23,6 +23,8 @@ interface AppState {
   config: AppConfig | null;
   themeVars: Record<string, string>;
   activeView: NavViewId;
+  splitView: NavViewId | null;
+  splitRatio: number;
   focusEntityId: string | null;
   plugins: InstalledPlugin[];
   dndStatus: DndStatus;
@@ -33,6 +35,10 @@ interface AppState {
 
   init: () => Promise<void>;
   setActiveView: (view: NavViewId, entityId?: string | null) => void;
+  setSplitView: (view: NavViewId | null) => void;
+  toggleSplitMode: () => void;
+  swapSplitViews: () => void;
+  setSplitRatio: (ratio: number) => void;
   updateConfig: (patch: Partial<AppConfig>) => Promise<void>;
   refreshPlugins: () => Promise<void>;
   setNoiseVolume: (id: NoiseId, vol: number) => void;
@@ -54,6 +60,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   config: null,
   themeVars: {},
   activeView: 'dashboard',
+  splitView: null,
+  splitRatio: 0.52,
   focusEntityId: null,
   plugins: [],
   dndStatus: { active: false, supported: false, mutedApps: [] },
@@ -84,6 +92,42 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setActiveView: (view, entityId = null) => {
     set({ activeView: view, focusEntityId: entityId });
+  },
+
+  setSplitView: (view) => {
+    set({ splitView: view });
+  },
+
+  toggleSplitMode: () => {
+    const cur = get().splitView;
+    if (cur) {
+      set({ splitView: null });
+      return;
+    }
+    const left = get().activeView;
+    const companion: NavViewId =
+      left === 'notes'
+        ? 'mindmap'
+        : left === 'mindmap'
+        ? 'notes'
+        : left === 'todos'
+        ? 'calendar'
+        : left === 'calendar'
+        ? 'todos'
+        : left === 'flowchart'
+        ? 'notes'
+        : 'notes';
+    set({ splitView: companion });
+  },
+
+  swapSplitViews: () => {
+    const { activeView, splitView } = get();
+    if (!splitView) return;
+    set({ activeView: splitView, splitView: activeView });
+  },
+
+  setSplitRatio: (ratio) => {
+    set({ splitRatio: Math.max(0.28, Math.min(0.72, ratio)) });
   },
 
   updateConfig: async (patch) => {

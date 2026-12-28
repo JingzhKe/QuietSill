@@ -127,6 +127,15 @@ export class WorkbenchDatabase {
         updated_at TEXT NOT NULL
       );
     `);
+
+    // Additive column migrations for existing databases
+    const todoCols = this.all<{ name: string }>('PRAGMA table_info(todos)').map((c) => c.name);
+    if (!todoCols.includes('recurrence')) {
+      this.db.run("ALTER TABLE todos ADD COLUMN recurrence TEXT NOT NULL DEFAULT 'none'");
+    }
+    if (!todoCols.includes('deleted_at')) {
+      this.db.run('ALTER TABLE todos ADD COLUMN deleted_at TEXT');
+    }
   }
 
   all<T extends Record<string, unknown>>(sql: string, params: SqlValue[] = []): T[] {

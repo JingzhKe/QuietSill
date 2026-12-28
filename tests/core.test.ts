@@ -8,10 +8,17 @@ import {
   mindMapToMarkdown,
 } from '../src/modules/mindmap/markdownBridge';
 import { extractOutline, extractWikiLinks } from '../src/modules/notes/markdownCodec';
+import { extractFlashcardsFromMarkdown } from '../src/modules/notes/noteConverters';
+import {
+  flowchartToMermaid,
+  mermaidToFlowchart,
+} from '../src/modules/flowchart/flowchartMermaid';
 import JSZip from 'jszip';
 import { WorkbenchDatabase } from '../electron/db/database';
 import { BUILTIN_PLUGINS } from '../electron/plugins/builtinExamples';
+import { compareSemver } from '../electron/services/updateChecker';
 import { formatApa7, formatGbt7714 } from '../electron/services/zoteroReader';
+import { computeNextDueDate } from '../electron/utils/recurrence';
 import {
   buildStandaloneNoteHtml,
   serializeMindMapToFreeMindXml,
@@ -190,5 +197,61 @@ describe('QuietSill Core Modules', () => {
     const html = buildStandaloneNoteHtml('测试笔记', '<h1>测试</h1>');
     expect(html).toContain('<title>测试笔记</title>');
     expect(html).toContain('<h1>测试</h1>');
+  });
+
+  it('converts Flowchart to Mermaid and parses Mermaid back accurately', () => {
+    const nodes = [
+      { id: 'start', type: 'pill', position: { x: 0, y: 0 }, data: { label: '选题确定' } },
+      { id: 'lit', type: 'process', position: { x: 0, y: 100 }, data: { label: '文献综述' } },
+      { id: 'check', type: 'decision', position: { x: 0, y: 200 }, data: { label: '样本充足？' } },
+    ];
+    const edges = [
+      { id: 'e1', source: 'start', target: 'lit' },
+      { id: 'e2', source: 'lit', target: 'check', label: '进入检验' },
+    ];
+    const mmd = flowchartToMermaid(nodes, edges, 'LR');
+    expect(mmd).toContain('flowchart LR');
+    expect(mmd).toContain('start(["选题确定"])');
+    expect(mmd).toContain('check{"样本充足？"}');
+    expect(mmd).toContain('lit -->|"进入检验"| check');
+
+    const parsed = mermaidToFlowchart(`\`\`\`mermaid\n${mmd}\n\`\`\``);
+    expect(parsed.direction).toBe('LR');
+    expect(parsed.nodes).toHaveLength(3);
+    expect(parsed.nodes.find((n) => n.id === 'check')?.type).toBe('decision');
+    expect(parsed.edges).toHaveLength(2);
+    expect(parsed.edges[1].label).toBe('进入检验');
+  });
+
+  it('computes recurring todo next due dates and verifies todo recurrence/soft-delete columns', async () => {
+    expect(computeNextDueDate('2026-12-28', 'daily', '2026-12-28')).toBe('2026-12-29');
+    expect(computeNextDueDate('2026-12-28', 'weekly', '2026-12-28')).toBe('2027-01-04');
+    // 2027-01-01 is Friday -> next weekday is Monday 2027-01-04
+    expect(computeNextDueDate('2027-01-01', 'weekdays', '2027-01-01')).toBe('2027-01-04');
+    // Jan 31 + 1 month clamps to Feb 28
+    expect(computeNextDueDate('2027-01-31', 'monthly', '2027-01-31')).toBe('2027-02-28');
+
+    const db = new WorkbenchDatabase(':memory:');
+    await db.init();
+    const cols = db.all<{ name: string }>('PRAGMA table_info(todos)').map((c) => c.name);
+    expect(cols).toContain('recurrence');
+    expect(cols).toContain('deleted_at');
+    db.close();
+  });
+
+  it('extracts flashcards from Markdown notes (Q/A, bold terms, and headings)', () => {
+    const md = `# 文学概论复习\n\n- **陌生化**：什克洛夫斯基提出，通过延缓感知恢复艺术感受力。\n\n问：什么是隐含读者？\n答：伊瑟尔提出的文本内部预设的接受结构。\n\n## 叙事视角\n分为零聚焦、内聚焦与外聚焦三种基本类型。`;
+    const cards = extractFlashcardsFromMarkdown('文学概论复习', md);
+    expect(cards.length).toBeGreaterThanOrEqual(3);
+    expect(cards.some((c) => c.front === '陌生化')).toBe(true);
+    expect(cards.some((c) => c.front.includes('隐含读者'))).toBe(true);
+    expect(cards.some((c) => c.front === '叙事视角')).toBe(true);
+  });
+
+  it('compares semantic versions accurately for GitHub update checker', () => {
+    expect(compareSemver('1.0.3', '1.0.2')).toBe(1);
+    expect(compareSemver('v1.2.0', '1.1.9')).toBe(1);
+    expect(compareSemver('1.0.2', 'v1.0.2')).toBe(0);
+    expect(compareSemver('1.0.1', '1.0.2')).toBe(-1);
   });
 });

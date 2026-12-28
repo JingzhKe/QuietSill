@@ -5,11 +5,12 @@ import { getWorkspacePaths } from './workspace';
 const DEFAULT_MODULES: { id: CoreModuleId; enabled: boolean; order: number }[] = [
   { id: 'pomodoro', enabled: true, order: 0 },
   { id: 'timeblock', enabled: true, order: 1 },
-  { id: 'checkin', enabled: true, order: 2 },
-  { id: 'todos', enabled: true, order: 3 },
-  { id: 'notes', enabled: true, order: 4 },
-  { id: 'mindmap', enabled: true, order: 5 },
-  { id: 'flowchart', enabled: true, order: 6 },
+  { id: 'calendar', enabled: true, order: 2 },
+  { id: 'checkin', enabled: true, order: 3 },
+  { id: 'todos', enabled: true, order: 4 },
+  { id: 'notes', enabled: true, order: 5 },
+  { id: 'mindmap', enabled: true, order: 6 },
+  { id: 'flowchart', enabled: true, order: 7 },
 ];
 
 export const DEFAULT_APP_CONFIG: AppConfig = {
@@ -36,6 +37,8 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     autoEnterImmersive: true,
     autoEnableDnd: false,
     soundOnFinish: true,
+    desktopNotification: true,
+    chimePreset: 'bell',
   },
   dndTargets: [
     'WeChat',
@@ -51,6 +54,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     'firefox',
   ],
   minimizeToTray: true,
+  autoLaunch: false,
   sidebarCollapsed: false,
   quickCaptureShortcut: 'Alt+Space',
   zoteroDbPath: '',

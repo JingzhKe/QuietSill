@@ -17,10 +17,11 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { toPng, toSvg } from 'html-to-image';
-import { Download, LayoutTemplate, Plus, Trash2 } from 'lucide-react';
+import { Code2, Copy, Download, LayoutTemplate, PanelLeft, Plus, Trash2, Upload, X } from 'lucide-react';
 import { getApi } from '@/core/api';
 import { useAppStore } from '@/store/useAppStore';
 import type { FlowchartDoc } from '@/types/workbench';
+import { flowchartToMermaid, mermaidToFlowchart } from './flowchartMermaid';
 
 type FlowNodeData = { label: string; color?: string };
 
@@ -97,12 +98,22 @@ function applyDagreLayout(nodes: Node[], edges: Edge[], dir: 'TB' | 'LR' = 'TB')
 export const FlowchartView: React.FC = () => {
   const focusEntityId = useAppStore((s) => s.focusEntityId);
   const pushToast = useAppStore((s) => s.pushToast);
+  const isSplitMode = useAppStore((s) => Boolean(s.splitView));
 
   const [docs, setDocs] = useState<FlowchartDoc[]>([]);
   const [activeDoc, setActiveDoc] = useState<FlowchartDoc | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [showListDrawer, setShowListDrawer] = useState(!isSplitMode);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+
+  useEffect(() => {
+    setShowListDrawer(!isSplitMode);
+  }, [isSplitMode]);
+  const [mermaidOpen, setMermaidOpen] = useState(false);
+  const [mermaidDraft, setMermaidDraft] = useState('');
+  const [mermaidDir, setMermaidDir] = useState<'TD' | 'LR'>('TD');
   const flowWrapperRef = useRef<HTMLDivElement | null>(null);
   const saveTimer = useRef<number | null>(null);
 
@@ -199,9 +210,42 @@ export const FlowchartView: React.FC = () => {
     pushToast(`已完成 ${dir === 'TB' ? '纵向' : '横向'} Dagre 自动美化排版`, 'success');
   };
 
-  const handleExport = async (format: 'png' | 'svg') => {
-    if (!flowWrapperRef.current || !activeDoc) return;
+  const handleExport = async (format: 'png' | 'svg' | 'json' | 'mmd') => {
+    if (!activeDoc) return;
+    setExportMenuOpen(false);
     try {
+      if (format === 'json' || format === 'mmd') {
+        const snapshotDoc: FlowchartDoc = {
+          ...activeDoc,
+          nodes: nodes.map((n) => ({
+            id: n.id,
+            type: n.type || 'process',
+            position: n.position,
+            data: n.data as FlowchartDoc['nodes'][number]['data'],
+          })),
+          edges: edges.map((e) => ({
+            id: e.id,
+            source: e.source,
+            target: e.target,
+            label: typeof e.label === 'string' ? e.label : undefined,
+            animated: e.animated,
+          })),
+        };
+        const res = await getApi().diagrams.exportFlowchart({
+          doc: snapshotDoc,
+          format,
+          mermaidText:
+            format === 'mmd'
+              ? flowchartToMermaid(snapshotDoc.nodes, snapshotDoc.edges, mermaidDir)
+              : undefined,
+        });
+        if (!res.canceled && res.filePath) {
+          pushToast(`已导出至：${res.filePath}`, 'success');
+        }
+        return;
+      }
+
+      if (!flowWrapperRef.current) return;
       const dataUrl =
         format === 'png'
           ? await toPng(flowWrapperRef.current, { pixelRatio: 2, backgroundColor: '#f8fafc' })
@@ -211,25 +255,93 @@ export const FlowchartView: React.FC = () => {
       a.download = `${activeDoc.title}.${format}`;
       a.click();
       pushToast(`已导出 ${format.toUpperCase()}`, 'success');
-    } catch {
-      pushToast('导出失败，请重试', 'error');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '导出失败，请重试', 'error');
     }
+  };
+
+  const handleImportFiles = async () => {
+    try {
+      const imported = await getApi().diagrams.importFlowcharts();
+      if (imported.length === 0) return;
+      await load(imported[0].id);
+      const first = imported[0];
+      setNodes(applyDagreLayout(first.nodes as Node[], first.edges as Edge[], 'TB'));
+      setEdges(first.edges as Edge[]);
+      pushToast(`已导入 ${imported.length} 张流程图`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '导入流程图失败', 'error');
+    }
+  };
+
+  const openMermaidModal = () => {
+    const flowNodes: FlowchartDoc['nodes'] = nodes.map((n) => ({
+      id: n.id,
+      type: n.type || 'process',
+      position: n.position,
+      data: n.data as FlowchartDoc['nodes'][number]['data'],
+    }));
+    const flowEdges: FlowchartDoc['edges'] = edges.map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      label: typeof e.label === 'string' ? e.label : undefined,
+      animated: e.animated,
+    }));
+    setMermaidDraft(flowchartToMermaid(flowNodes, flowEdges, mermaidDir));
+    setMermaidOpen(true);
+  };
+
+  const applyMermaidDraft = () => {
+    const parsed = mermaidToFlowchart(mermaidDraft);
+    if (parsed.nodes.length === 0) {
+      pushToast('未能识别到有效 Mermaid 节点，请检查语法（如 A[开始] --> B[结束]）', 'error');
+      return;
+    }
+    const laidOut = applyDagreLayout(parsed.nodes as Node[], parsed.edges as Edge[], parsed.direction);
+    setNodes(laidOut);
+    setEdges(parsed.edges as Edge[]);
+    setSelectedNodeId(null);
+    setMermaidOpen(false);
+    pushToast(`已从 Mermaid 生成 ${parsed.nodes.length} 个节点并完成自动排版`, 'success');
   };
 
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? null;
 
   return (
-    <div className="flex h-full overflow-hidden">
+    <div className="relative flex h-full overflow-hidden">
       {/* Left List */}
-      <aside className="flex w-[225px] shrink-0 flex-col border-r border-line bg-surface-elevated">
+      {showListDrawer && (
+      <aside
+        className={`flex w-[225px] shrink-0 flex-col border-r border-line bg-surface-elevated ${
+          isSplitMode ? 'absolute inset-y-0 left-0 z-30 shadow-2xl' : ''
+        }`}
+      >
         <div className="flex items-center justify-between border-b border-line p-3">
           <span className="text-sm font-bold">流程图 ({docs.length})</span>
-          <button
-            onClick={() => void handleCreateDoc()}
-            className="flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-xs font-semibold text-white"
-          >
-            <Plus className="h-3.5 w-3.5" /> 新建
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => void handleImportFiles()}
+              title="导入 .json / .mmd / .md Mermaid 流程图"
+              className="flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1.5 text-xs font-medium hover:border-accent"
+            >
+              <Upload className="h-3.5 w-3.5" /> 导入
+            </button>
+            <button
+              onClick={() => void handleCreateDoc()}
+              className="flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-xs font-semibold text-white"
+            >
+              <Plus className="h-3.5 w-3.5" /> 新建
+            </button>
+            {isSplitMode && (
+              <button
+                onClick={() => setShowListDrawer(false)}
+                className="rounded-lg p-1 text-ink-muted hover:bg-surface-muted"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex-1 space-y-1 overflow-y-auto p-2">
@@ -309,16 +421,30 @@ export const FlowchartView: React.FC = () => {
           </div>
         )}
       </aside>
+      )}
 
       {/* Main Canvas */}
       {activeDoc ? (
-        <div className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-elevated px-4 py-2.5">
-            <input
-              value={activeDoc.title}
-              onChange={(e) => setActiveDoc({ ...activeDoc, title: e.target.value })}
-              className="min-w-[160px] bg-transparent text-sm font-bold outline-none"
-            />
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-elevated px-3.5 py-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <button
+                onClick={() => setShowListDrawer((v) => !v)}
+                title={showListDrawer ? '收起流程图列表' : '展开流程图列表'}
+                className={`shrink-0 rounded-lg p-1.5 transition ${
+                  showListDrawer
+                    ? 'bg-accent/15 text-accent'
+                    : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
+                }`}
+              >
+                <PanelLeft className="h-4 w-4" />
+              </button>
+              <input
+                value={activeDoc.title}
+                onChange={(e) => setActiveDoc({ ...activeDoc, title: e.target.value })}
+                className="min-w-[120px] bg-transparent text-sm font-bold outline-none"
+              />
+            </div>
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <button
                 onClick={() => addNode('pill')}
@@ -351,17 +477,48 @@ export const FlowchartView: React.FC = () => {
                 横向排版
               </button>
               <button
-                onClick={() => void handleExport('png')}
-                className="flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 hover:border-accent"
+                onClick={openMermaidModal}
+                className="flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 font-medium hover:border-accent"
               >
-                <Download className="h-3.5 w-3.5" /> PNG
+                <Code2 className="h-3.5 w-3.5 text-accent" /> Mermaid 互转
               </button>
-              <button
-                onClick={() => void handleExport('svg')}
-                className="rounded-lg border border-line px-2.5 py-1.5 hover:border-accent"
-              >
-                SVG
-              </button>
+              <div className="relative">
+                <button
+                  onClick={() => setExportMenuOpen((o) => !o)}
+                  className="flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 hover:border-accent"
+                >
+                  <Download className="h-3.5 w-3.5" /> 导出
+                </button>
+                {exportMenuOpen && (
+                  <div className="absolute right-0 top-full z-40 mt-1.5 w-48 overflow-hidden rounded-xl border border-line bg-surface-elevated p-1 shadow-xl">
+                    <button
+                      onClick={() => void handleExport('png')}
+                      className="block w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-surface-muted"
+                    >
+                      导出高清图片 (.png)
+                    </button>
+                    <button
+                      onClick={() => void handleExport('svg')}
+                      className="block w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-surface-muted"
+                    >
+                      导出矢量图 (.svg)
+                    </button>
+                    <div className="my-1 border-t border-line" />
+                    <button
+                      onClick={() => void handleExport('mmd')}
+                      className="block w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-surface-muted"
+                    >
+                      导出 Mermaid 语法 (.mmd)
+                    </button>
+                    <button
+                      onClick={() => void handleExport('json')}
+                      className="block w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-surface-muted"
+                    >
+                      导出工程数据 (.flowchart.json)
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -386,6 +543,103 @@ export const FlowchartView: React.FC = () => {
       ) : (
         <div className="flex flex-1 items-center justify-center text-sm text-ink-muted">
           请选择或新建一张流程图
+        </div>
+      )}
+
+      {/* Mermaid Bidirectional Modal */}
+      {mermaidOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
+          onClick={() => setMermaidOpen(false)}
+        >
+          <div
+            className="flex w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-line bg-surface-elevated shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+              <div>
+                <h3 className="text-sm font-bold">Mermaid 语法双向互转</h3>
+                <p className="text-[11px] text-ink-muted">
+                  可直接复制下方 Mermaid 代码贴入双链笔记，或粘贴 Mermaid 代码一键生成画布流程图
+                </p>
+              </div>
+              <button
+                onClick={() => setMermaidOpen(false)}
+                className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-ink-muted">生成方向：</span>
+                  {(['TD', 'LR'] as const).map((d) => (
+                    <button
+                      key={d}
+                      onClick={() => {
+                        setMermaidDir(d);
+                        const fn: FlowchartDoc['nodes'] = nodes.map((n) => ({
+                          id: n.id,
+                          type: n.type || 'process',
+                          position: n.position,
+                          data: n.data as FlowchartDoc['nodes'][number]['data'],
+                        }));
+                        const fe: FlowchartDoc['edges'] = edges.map((e) => ({
+                          id: e.id,
+                          source: e.source,
+                          target: e.target,
+                          label: typeof e.label === 'string' ? e.label : undefined,
+                          animated: e.animated,
+                        }));
+                        setMermaidDraft(flowchartToMermaid(fn, fe, d));
+                      }}
+                      className={`rounded-lg border px-2.5 py-1 ${
+                        mermaidDir === d
+                          ? 'border-accent bg-accent/15 font-semibold text-accent'
+                          : 'border-line bg-surface'
+                      }`}
+                    >
+                      {d === 'TD' ? '纵向 (TD)' : '横向 (LR)'}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  onClick={() => {
+                    void navigator.clipboard.writeText(`\`\`\`mermaid\n${mermaidDraft}\n\`\`\``);
+                    pushToast('已复制 Mermaid 代码块（可直接贴入笔记）', 'success');
+                  }}
+                  className="flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 hover:border-accent"
+                >
+                  <Copy className="h-3.5 w-3.5" /> 复制 Markdown 代码块
+                </button>
+              </div>
+
+              <textarea
+                rows={12}
+                value={mermaidDraft}
+                onChange={(e) => setMermaidDraft(e.target.value)}
+                placeholder={'flowchart TD\n  A(["开始研究"]) --> B["文献检索"]\n  B --> C{"数据充分？"}\n  C -->|"是"| D["实证分析"]'}
+                className="w-full rounded-xl border border-line bg-surface p-3.5 font-mono text-xs leading-relaxed text-ink outline-none focus:border-accent"
+              />
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  onClick={() => setMermaidOpen(false)}
+                  className="rounded-xl border border-line px-4 py-2 text-xs hover:bg-surface-muted"
+                >
+                  取消
+                </button>
+                <button
+                  onClick={applyMermaidDraft}
+                  className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:brightness-110"
+                >
+                  应用到当前画布并自动排版
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -16,6 +16,8 @@ export interface WorkspacePaths {
   pluginsDir: string;
   wallpapersDir: string;
   soundsDir: string;
+  trashDir: string;
+  trashNotesDir: string;
 }
 
 let cachedPaths: WorkspacePaths | null = null;
@@ -45,6 +47,8 @@ export function getWorkspacePaths(customRoot?: string): WorkspacePaths {
     pluginsDir: path.join(root, 'plugins'),
     wallpapersDir: path.join(root, 'wallpapers'),
     soundsDir: path.join(root, 'sounds'),
+    trashDir: path.join(root, '.trash'),
+    trashNotesDir: path.join(root, '.trash', 'notes'),
   };
 
   for (const dir of [
@@ -57,6 +61,8 @@ export function getWorkspacePaths(customRoot?: string): WorkspacePaths {
     paths.pluginsDir,
     paths.wallpapersDir,
     paths.soundsDir,
+    paths.trashDir,
+    paths.trashNotesDir,
   ]) {
     fs.mkdirSync(dir, { recursive: true });
   }

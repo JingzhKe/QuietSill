@@ -4,9 +4,11 @@ import {
   Download,
   FileCode2,
   Maximize2,
+  PanelLeft,
   Plus,
   Trash2,
   Upload,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -84,13 +86,19 @@ function layoutMindMap(root: MindMapNodeData): { nodes: LaidOutNode[]; width: nu
 export const MindMapView: React.FC = () => {
   const focusEntityId = useAppStore((s) => s.focusEntityId);
   const pushToast = useAppStore((s) => s.pushToast);
+  const isSplitMode = useAppStore((s) => Boolean(s.splitView));
 
   const [docs, setDocs] = useState<MindMapDoc[]>([]);
   const [activeDoc, setActiveDoc] = useState<MindMapDoc | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string>('root');
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [showListDrawer, setShowListDrawer] = useState(!isSplitMode);
   const [mdModalOpen, setMdModalOpen] = useState(false);
+
+  useEffect(() => {
+    setShowListDrawer(!isSplitMode);
+  }, [isSplitMode]);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [mdBuffer, setMdBuffer] = useState('');
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -226,9 +234,14 @@ export const MindMapView: React.FC = () => {
   );
 
   return (
-    <div className="flex h-full overflow-hidden">
+    <div className="relative flex h-full overflow-hidden">
       {/* Sidebar */}
-      <aside className="flex w-[230px] shrink-0 flex-col border-r border-line bg-surface-elevated">
+      {showListDrawer && (
+      <aside
+        className={`flex w-[230px] shrink-0 flex-col border-r border-line bg-surface-elevated ${
+          isSplitMode ? 'absolute inset-y-0 left-0 z-30 shadow-2xl' : ''
+        }`}
+      >
         <div className="flex items-center justify-between border-b border-line p-3">
           <span className="text-sm font-bold">思维导图 ({docs.length})</span>
           <div className="flex items-center gap-1.5">
@@ -245,6 +258,14 @@ export const MindMapView: React.FC = () => {
             >
               <Plus className="h-3.5 w-3.5" /> 新建
             </button>
+            {isSplitMode && (
+              <button
+                onClick={() => setShowListDrawer(false)}
+                className="rounded-lg p-1 text-ink-muted hover:bg-surface-muted"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
         <div className="flex-1 space-y-1 overflow-y-auto p-2">
@@ -254,6 +275,7 @@ export const MindMapView: React.FC = () => {
               onClick={() => {
                 setActiveDoc(d);
                 setSelectedNodeId(d.root.id);
+                if (isSplitMode) setShowListDrawer(false);
               }}
               className={`group flex cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-xs transition ${
                 activeDoc?.id === d.id
@@ -280,20 +302,34 @@ export const MindMapView: React.FC = () => {
           <kbd className="rounded bg-surface-muted px-1">Del</kbd> 删除 · 双击编辑文字
         </div>
       </aside>
+      )}
 
       {/* Canvas Area */}
       {activeDoc ? (
-        <div className="flex flex-1 flex-col overflow-hidden bg-surface">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-elevated px-4 py-2.5">
-            <input
-              value={activeDoc.title}
-              onChange={(e) => {
-                const next = { ...activeDoc, title: e.target.value };
-                setActiveDoc(next);
-                scheduleSave(next);
-              }}
-              className="min-w-[180px] bg-transparent text-sm font-bold outline-none"
-            />
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-surface">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-elevated px-3.5 py-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <button
+                onClick={() => setShowListDrawer((v) => !v)}
+                title={showListDrawer ? '收起导图列表' : '展开导图列表'}
+                className={`shrink-0 rounded-lg p-1.5 transition ${
+                  showListDrawer
+                    ? 'bg-accent/15 text-accent'
+                    : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
+                }`}
+              >
+                <PanelLeft className="h-4 w-4" />
+              </button>
+              <input
+                value={activeDoc.title}
+                onChange={(e) => {
+                  const next = { ...activeDoc, title: e.target.value };
+                  setActiveDoc(next);
+                  scheduleSave(next);
+                }}
+                className="min-w-[120px] bg-transparent text-sm font-bold outline-none"
+              />
+            </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 onClick={() => {

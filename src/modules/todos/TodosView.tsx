@@ -9,6 +9,7 @@ import {
   List,
   Play,
   Plus,
+  Repeat,
   Trash2,
   X,
 } from 'lucide-react';
@@ -21,10 +22,19 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { TrashModal } from '@/components/common/TrashModal';
 import { getApi } from '@/core/api';
 import { useAppStore } from '@/store/useAppStore';
 import { usePomodoroStore } from '@/store/usePomodoroStore';
-import type { TodoItem, TodoQuadrant } from '@/types/workbench';
+import type { TodoItem, TodoQuadrant, TodoRecurrence } from '@/types/workbench';
+
+const RECURRENCE_LABELS: Record<TodoRecurrence, string> = {
+  none: '不重复',
+  daily: '每日循环',
+  weekdays: '工作日循环',
+  weekly: '每周循环',
+  monthly: '每月循环',
+};
 
 const QUADRANTS: Array<{
   id: TodoQuadrant;
@@ -66,6 +76,7 @@ const QUADRANTS: Array<{
 export const TodosView: React.FC = () => {
   const pushToast = useAppStore((s) => s.pushToast);
   const setActiveView = useAppStore((s) => s.setActiveView);
+  const isSplitMode = useAppStore((s) => Boolean(s.splitView));
   const bindTodo = usePomodoroStore((s) => s.bindTodo);
 
   const [todos, setTodos] = useState<TodoItem[]>([]);
@@ -73,6 +84,8 @@ export const TodosView: React.FC = () => {
   const [newTitle, setNewTitle] = useState('');
   const [newQuadrant, setNewQuadrant] = useState<TodoQuadrant>(2);
   const [newDue, setNewDue] = useState('');
+  const [newRecurrence, setNewRecurrence] = useState<TodoRecurrence>('none');
+  const [trashOpen, setTrashOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
 
@@ -97,24 +110,31 @@ export const TodosView: React.FC = () => {
       title: newTitle.trim(),
       quadrant: newQuadrant,
       dueDate: newDue || null,
+      recurrence: newRecurrence,
     });
     setNewTitle('');
     setNewDue('');
+    setNewRecurrence('none');
     await load();
     setSelectedId(created.id);
     pushToast('已添加待办任务', 'success');
   };
 
   const toggleTodo = async (todo: TodoItem) => {
+    const completingRecurring =
+      !todo.completed && Boolean(todo.recurrence && todo.recurrence !== 'none');
     await getApi().todos.update(todo.id, { completed: !todo.completed });
     await load();
+    if (completingRecurring) {
+      pushToast('已完成本期循环任务，已自动生成下期日程', 'success');
+    }
   };
 
   const deleteTodo = async (id: string) => {
     await getApi().todos.remove(id);
     if (selectedId === id) setSelectedId(null);
     await load();
-    pushToast('已删除待办', 'info');
+    pushToast('已移入回收站（30 天内可还原）', 'info');
   };
 
   const addSubtask = async () => {
@@ -200,6 +220,11 @@ export const TodosView: React.FC = () => {
                   <Calendar className="h-3 w-3" /> {t.dueDate}
                 </span>
               )}
+              {t.recurrence && t.recurrence !== 'none' && (
+                <span className="inline-flex items-center gap-0.5 rounded bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-medium text-violet-600 dark:text-violet-400">
+                  <Repeat className="h-2.5 w-2.5" /> {RECURRENCE_LABELS[t.recurrence]}
+                </span>
+              )}
               {t.subtasks.length > 0 && (
                 <span>
                   子任务 {t.subtasks.filter((s) => s.completed).length}/{t.subtasks.length} ({pct}%)
@@ -239,8 +264,8 @@ export const TodosView: React.FC = () => {
   };
 
   return (
-    <div className="flex h-full overflow-hidden">
-      <div className="flex flex-1 flex-col overflow-hidden p-6">
+    <div className="relative flex h-full overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden p-4 lg:p-6">
         {/* Header */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -249,31 +274,40 @@ export const TodosView: React.FC = () => {
               总完成率 {overallRate}% · 点击任意任务拆分阶段子任务或直接进入番茄专注
             </p>
           </div>
-          <div className="flex rounded-xl border border-line bg-surface-elevated p-1 text-xs font-medium">
+          <div className="flex items-center gap-2">
             <button
-              onClick={() => setViewMode('quadrant')}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 ${
-                viewMode === 'quadrant' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
-              }`}
+              onClick={() => setTrashOpen(true)}
+              title="打开 30 天防误删回收站"
+              className="flex items-center gap-1.5 rounded-xl border border-line bg-surface-elevated px-3 py-2 text-xs font-medium text-ink-muted hover:border-accent hover:text-ink"
             >
-              <LayoutGrid className="h-3.5 w-3.5" /> 四象限
+              <Trash2 className="h-3.5 w-3.5" /> 回收站
             </button>
-            <button
-              onClick={() => setViewMode('list')}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 ${
-                viewMode === 'list' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              <List className="h-3.5 w-3.5" /> 清单
-            </button>
-            <button
-              onClick={() => setViewMode('stats')}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 ${
-                viewMode === 'stats' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              <BarChart3 className="h-3.5 w-3.5" /> 统计图
-            </button>
+            <div className="flex rounded-xl border border-line bg-surface-elevated p-1 text-xs font-medium">
+              <button
+                onClick={() => setViewMode('quadrant')}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 ${
+                  viewMode === 'quadrant' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" /> 四象限
+              </button>
+              <button
+                onClick={() => setViewMode('list')}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 ${
+                  viewMode === 'list' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <List className="h-3.5 w-3.5" /> 清单
+              </button>
+              <button
+                onClick={() => setViewMode('stats')}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 ${
+                  viewMode === 'stats' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" /> 统计图
+              </button>
+            </div>
           </div>
         </div>
 
@@ -305,6 +339,18 @@ export const TodosView: React.FC = () => {
             onChange={(e) => setNewDue(e.target.value)}
             className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink outline-none"
           />
+          <select
+            value={newRecurrence}
+            onChange={(e) => setNewRecurrence(e.target.value as TodoRecurrence)}
+            title="周期重复规则"
+            className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink outline-none"
+          >
+            {(Object.keys(RECURRENCE_LABELS) as TodoRecurrence[]).map((r) => (
+              <option key={r} value={r}>
+                {RECURRENCE_LABELS[r]}
+              </option>
+            ))}
+          </select>
           <button
             type="submit"
             className="flex items-center gap-1 rounded-xl bg-accent px-4 py-1.5 text-xs font-semibold text-white transition hover:brightness-110"
@@ -316,7 +362,7 @@ export const TodosView: React.FC = () => {
         {/* Main Content Area */}
         <div className="flex-1 overflow-y-auto pr-1">
           {viewMode === 'quadrant' && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className={`grid grid-cols-1 gap-4 ${isSplitMode ? '' : 'md:grid-cols-2'}`}>
               {QUADRANTS.map((q) => {
                 const items = todos.filter((t) => t.quadrant === q.id);
                 return (
@@ -407,7 +453,11 @@ export const TodosView: React.FC = () => {
 
       {/* Right Detail Drawer */}
       {selectedTodo && (
-        <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-surface-elevated p-5">
+        <aside
+          className={`flex w-[320px] shrink-0 flex-col border-l border-line bg-surface-elevated p-5 ${
+            isSplitMode ? 'absolute inset-y-0 right-0 z-30 shadow-2xl' : ''
+          }`}
+        >
           <div className="mb-4 flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-ink-muted">
               <CheckSquare className="h-4 w-4 text-accent" /> 任务详情与子任务
@@ -461,7 +511,7 @@ export const TodosView: React.FC = () => {
             className="mb-4 rounded-xl border border-line bg-surface p-3 text-xs outline-none focus:border-accent"
           />
 
-          <div className="mb-4 grid grid-cols-2 gap-2">
+          <div className="mb-3 grid grid-cols-2 gap-2">
             <select
               value={selectedTodo.quadrant}
               onChange={(e) => {
@@ -488,6 +538,28 @@ export const TodosView: React.FC = () => {
               }
               className="rounded-lg border border-line bg-surface px-2 py-1.5 text-xs outline-none"
             />
+          </div>
+
+          <div className="mb-4 flex items-center gap-2 text-xs">
+            <Repeat className="h-3.5 w-3.5 text-violet-500" />
+            <span className="text-ink-muted">重复规则</span>
+            <select
+              value={selectedTodo.recurrence ?? 'none'}
+              onChange={(e) =>
+                void getApi()
+                  .todos.update(selectedTodo.id, {
+                    recurrence: e.target.value as TodoRecurrence,
+                  })
+                  .then(() => load())
+              }
+              className="flex-1 rounded-lg border border-line bg-surface px-2 py-1.5 text-xs outline-none"
+            >
+              {(Object.keys(RECURRENCE_LABELS) as TodoRecurrence[]).map((r) => (
+                <option key={r} value={r}>
+                  {RECURRENCE_LABELS[r]}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="mb-2 flex items-center justify-between text-xs font-semibold">
@@ -549,6 +621,14 @@ export const TodosView: React.FC = () => {
           </div>
         </aside>
       )}
+      <TrashModal
+        open={trashOpen}
+        defaultTab="todos"
+        onClose={() => setTrashOpen(false)}
+        onRestored={(kind) => {
+          if (kind === 'todo') void load();
+        }}
+      />
     </div>
   );
 };
