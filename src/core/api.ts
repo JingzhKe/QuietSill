@@ -20,8 +20,9 @@ const DEFAULT_FALLBACK_CONFIG: AppConfig = {
     { id: 'checkin', enabled: true, order: 3 },
     { id: 'todos', enabled: true, order: 4 },
     { id: 'notes', enabled: true, order: 5 },
-    { id: 'mindmap', enabled: true, order: 6 },
-    { id: 'flowchart', enabled: true, order: 7 },
+    { id: 'pdf', enabled: true, order: 6 },
+    { id: 'mindmap', enabled: true, order: 7 },
+    { id: 'flowchart', enabled: true, order: 8 },
   ],
   activeWallpaperId: 'study-snow',
   customWallpapers: [],
@@ -75,6 +76,10 @@ function createBrowserFallbackApi(): QuietSillAPI {
       },
       openDataDir: async () => {},
       exportBackupZip: async () => ({ canceled: true }),
+      importBackupZip: async () => ({ canceled: true }),
+      listAutoSnapshots: async () => [],
+      createSnapshotNow: async () => ({ fileName: '', filePath: '', date: '', sizeBytes: 0 }),
+      restoreAutoSnapshot: async () => ({ restored: false }),
       setFullscreen: async (flag) => {
         try {
           if (flag && !document.fullscreenElement) await document.documentElement.requestFullscreen();
@@ -95,8 +100,8 @@ function createBrowserFallbackApi(): QuietSillAPI {
       setQuickCaptureShortcut: async (accelerator) => ({ ok: true, activeShortcut: accelerator }),
       notify: async () => false,
       checkForUpdates: async () => ({
-        currentVersion: '1.0.3',
-        latestVersion: '1.0.3',
+        currentVersion: '1.0.4',
+        latestVersion: '1.0.4',
         hasUpdate: false,
         releaseName: '',
         releaseUrl: 'https://github.com/JingzhKe/QuietSill/releases',
@@ -375,6 +380,17 @@ function createBrowserFallbackApi(): QuietSillAPI {
       restore: async () => {},
       purge: async () => {},
       empty: async () => {},
+    },
+    pdf: {
+      list: async () => [],
+      openDialog: async () => null,
+      updateMeta: async () => {
+        throw new Error('Not supported in fallback');
+      },
+      remove: async () => {},
+      appendExcerptToNote: async () => {
+        throw new Error('Not supported in fallback');
+      },
     },
   };
 }

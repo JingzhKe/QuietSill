@@ -18,6 +18,7 @@ import type {
   MoodType,
   NoteDoc,
   NoteMeta,
+  PdfDocEntry,
   PomodoroSession,
   QuickMemo,
   SearchHit,
@@ -32,7 +33,7 @@ import type {
   WallpaperItem,
   WeeklyReviewSummary,
 } from '../../src/types/workbench';
-import { loadConfig, updateConfig } from '../config';
+import { loadConfig, reloadConfig, updateConfig } from '../config';
 import type { WorkbenchDatabase } from '../db/database';
 import { PluginManager } from '../plugins/pluginManager';
 import { dndManager } from '../services/dndManager';
@@ -50,7 +51,13 @@ import {
   parseXMindBufferToMindMap,
 } from '../utils/mindmapImporter';
 import { computeNextDueDate } from '../utils/recurrence';
-import { createWorkspaceBackupZip, getWorkspacePaths } from '../workspace';
+import {
+  createAutoSnapshot,
+  createWorkspaceBackupZip,
+  getWorkspacePaths,
+  listAutoSnapshots,
+  restoreWorkspaceFromZip,
+} from '../workspace';
 
 function uid(prefix: string): string {
   return `${prefix}_${crypto.randomBytes(5).toString('hex')}`;
@@ -419,7 +426,7 @@ export function registerIpcHandlers(
       const v = app.getVersion();
       if (v && v !== '0.0.0') return v;
     } catch {}
-    return '1.0.3';
+    return '1.0.4';
   };
 
   ipcMain.handle('system:getInfo', () => ({
@@ -443,6 +450,44 @@ export function registerIpcHandlers(
     db.flush();
     await createWorkspaceBackupZip(res.filePath);
     return { filePath: res.filePath };
+  });
+  ipcMain.handle('system:importBackupZip', async () => {
+    const win = opts.getMainWindow();
+    const res = await dialog.showOpenDialog(win ?? undefined!, {
+      title: '选择 QuietSill 整库备份 (.zip) 还原工作区',
+      properties: ['openFile'],
+      filters: [{ name: 'ZIP Archive', extensions: ['zip'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return { canceled: true };
+    try {
+      db.flush();
+      const restored = await restoreWorkspaceFromZip(res.filePaths[0]);
+      await db.reload();
+      reloadConfig();
+      return { restored: true, safetySnapshotPath: restored.safetySnapshotPath };
+    } catch (err) {
+      return {
+        restored: false,
+        error: err instanceof Error ? err.message : '还原失败',
+      };
+    }
+  });
+  ipcMain.handle('system:listAutoSnapshots', () => listAutoSnapshots());
+  ipcMain.handle('system:createSnapshotNow', async () => {
+    db.flush();
+    const snap = await createAutoSnapshot(7, true);
+    if (!snap) throw new Error('创建本地快照失败');
+    return snap;
+  });
+  ipcMain.handle('system:restoreAutoSnapshot', async (_e, fileName: string) => {
+    const safeName = path.basename(fileName);
+    const full = path.join(paths.snapshotsDir, safeName);
+    if (!fs.existsSync(full)) throw new Error('指定快照文件不存在');
+    db.flush();
+    const restored = await restoreWorkspaceFromZip(full);
+    await db.reload();
+    reloadConfig();
+    return { restored: true, safetySnapshotPath: restored.safetySnapshotPath };
   });
   ipcMain.handle('system:setFullscreen', (_e, flag: boolean) => {
     const win = opts.getMainWindow();
@@ -2069,4 +2114,141 @@ export function registerIpcHandlers(
     }
     writeTrashNotesIndex({});
   });
+
+  // ---- OFFLINE PDF READER LIBRARY ----
+  const readPdfLibrary = (): PdfDocEntry[] => {
+    try {
+      if (fs.existsSync(paths.pdfLibraryFile)) {
+        const parsed = JSON.parse(fs.readFileSync(paths.pdfLibraryFile, 'utf-8'));
+        if (Array.isArray(parsed)) return parsed as PdfDocEntry[];
+      }
+    } catch {}
+    return [];
+  };
+
+  const writePdfLibrary = (list: PdfDocEntry[]) => {
+    fs.mkdirSync(path.dirname(paths.pdfLibraryFile), { recursive: true });
+    fs.writeFileSync(paths.pdfLibraryFile, JSON.stringify(list, null, 2), 'utf-8');
+  };
+
+  ipcMain.handle('pdf:list', (): PdfDocEntry[] => {
+    return readPdfLibrary().sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt));
+  });
+
+  ipcMain.handle('pdf:openDialog', async (): Promise<PdfDocEntry | null> => {
+    const win = opts.getMainWindow();
+    const res = await dialog.showOpenDialog(win ?? undefined!, {
+      title: '打开本地 PDF 文献或教材',
+      properties: ['openFile'],
+      filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    const filePath = res.filePaths[0];
+    const now = new Date().toISOString();
+    const list = readPdfLibrary();
+    const existing = list.find((p) => p.filePath.toLowerCase() === filePath.toLowerCase());
+    if (existing) {
+      existing.lastOpenedAt = now;
+      writePdfLibrary(list);
+      return existing;
+    }
+    const entry: PdfDocEntry = {
+      id: uid('pdf'),
+      title: path.basename(filePath, path.extname(filePath)),
+      filePath,
+      lastPage: 1,
+      linkedNoteId: null,
+      addedAt: now,
+      lastOpenedAt: now,
+    };
+    list.unshift(entry);
+    writePdfLibrary(list);
+    return entry;
+  });
+
+  ipcMain.handle(
+    'pdf:updateMeta',
+    (
+      _e,
+      id: string,
+      patch: Partial<Pick<PdfDocEntry, 'title' | 'lastPage' | 'linkedNoteId'>>
+    ): PdfDocEntry => {
+      const list = readPdfLibrary();
+      const idx = list.findIndex((p) => p.id === id);
+      if (idx < 0) throw new Error('PDF record not found');
+      const next: PdfDocEntry = {
+        ...list[idx],
+        ...patch,
+        lastOpenedAt: new Date().toISOString(),
+      };
+      list[idx] = next;
+      writePdfLibrary(list);
+      return next;
+    }
+  );
+
+  ipcMain.handle('pdf:remove', (_e, id: string) => {
+    const list = readPdfLibrary().filter((p) => p.id !== id);
+    writePdfLibrary(list);
+  });
+
+  ipcMain.handle(
+    'pdf:appendExcerptToNote',
+    (
+      _e,
+      input: {
+        noteId?: string | null;
+        newNoteTitle?: string;
+        pdfTitle: string;
+        page: number;
+        excerpt: string;
+        comment?: string;
+      }
+    ): NoteDoc => {
+      const now = new Date().toISOString();
+      const cleanExcerpt = input.excerpt
+        .trim()
+        .split(/\r?\n/)
+        .map((l) => `> ${l}`)
+        .join('\n');
+      const pageNum = Math.max(1, Math.round(input.page || 1));
+      const commentLine = input.comment?.trim() ? `\n- **批注**：${input.comment.trim()}` : '';
+      const block = `\n\n${cleanExcerpt}\n> —— 《${input.pdfTitle}》，p. ${pageNum}${commentLine}\n`;
+
+      if (input.noteId) {
+        const fp = path.join(paths.notesDir, `${input.noteId}.md`);
+        const existing = fs.existsSync(fp) ? parseNoteFile(fp) : null;
+        if (existing) {
+          const nextContent = `${existing.content.trimEnd()}${block}`;
+          const updated: NoteDoc = {
+            ...existing,
+            content: nextContent,
+            excerpt: nextContent.replace(/^#+\s+/gm, '').replace(/\s+/g, ' ').trim().slice(0, 120),
+            links: extractWikiLinks(nextContent),
+            updatedAt: now,
+          };
+          fs.writeFileSync(fp, serializeNoteFile(updated), 'utf-8');
+          return updated;
+        }
+      }
+
+      const id = uid('note');
+      const title = input.newNoteTitle?.trim() || `${input.pdfTitle} · 精读摘录`;
+      const content = `# ${title}\n\n来源 PDF：《${input.pdfTitle}》${block}`;
+      const created: NoteDoc = {
+        id,
+        title,
+        folder: '文献精读',
+        tags: ['PDF摘录'],
+        pinned: false,
+        excerpt: content.replace(/^#+\s+/gm, '').replace(/\s+/g, ' ').trim().slice(0, 120),
+        links: extractWikiLinks(content),
+        createdAt: now,
+        updatedAt: now,
+        content,
+      };
+      fs.writeFileSync(path.join(paths.notesDir, `${id}.md`), serializeNoteFile(created), 'utf-8');
+      return created;
+    }
+  );
 }

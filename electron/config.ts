@@ -9,8 +9,9 @@ const DEFAULT_MODULES: { id: CoreModuleId; enabled: boolean; order: number }[] =
   { id: 'checkin', enabled: true, order: 3 },
   { id: 'todos', enabled: true, order: 4 },
   { id: 'notes', enabled: true, order: 5 },
-  { id: 'mindmap', enabled: true, order: 6 },
-  { id: 'flowchart', enabled: true, order: 7 },
+  { id: 'pdf', enabled: true, order: 6 },
+  { id: 'mindmap', enabled: true, order: 7 },
+  { id: 'flowchart', enabled: true, order: 8 },
 ];
 
 export const DEFAULT_APP_CONFIG: AppConfig = {
@@ -93,6 +94,11 @@ export function loadConfig(): AppConfig {
   currentConfig = structuredClone(DEFAULT_APP_CONFIG);
   saveConfig(currentConfig);
   return currentConfig;
+}
+
+export function reloadConfig(): AppConfig {
+  currentConfig = null;
+  return loadConfig();
 }
 
 export function saveConfig(next: AppConfig): AppConfig {

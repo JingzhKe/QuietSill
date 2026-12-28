@@ -3,10 +3,15 @@ import {
   Bold,
   BookOpen,
   BookTemplate,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
   Code2,
   Download,
   Eye,
   FilePlus,
+  Folder,
+  Hash,
   Heading2,
   Link2,
   List,
@@ -15,6 +20,7 @@ import {
   PanelLeft,
   PanelRight,
   Pin,
+  Replace,
   Search,
   Share2,
   Sparkles,
@@ -29,7 +35,12 @@ import { getApi } from '@/core/api';
 import { markdownToMindMap } from '@/modules/mindmap/markdownBridge';
 import { useAppStore } from '@/store/useAppStore';
 import type { NoteDoc, NoteMeta } from '@/types/workbench';
-import { extractOutline, extractWikiLinks, markdownToHtml } from './markdownCodec';
+import {
+  countWordsAndReadingMinutes,
+  extractOutline,
+  extractWikiLinks,
+  markdownToHtml,
+} from './markdownCodec';
 import { extractFlashcardsFromMarkdown, type ExtractedFlashcard } from './noteConverters';
 import { NoteGraphView } from './NoteGraphView';
 import { SnippetsModal } from './SnippetsModal';
@@ -44,6 +55,14 @@ export const NotesView: React.FC = () => {
   const [metas, setMetas] = useState<NoteMeta[]>([]);
   const [activeNote, setActiveNote] = useState<NoteDoc | null>(null);
   const [filter, setFilter] = useState('');
+  const [selectedFolder, setSelectedFolder] = useState<string>('全部');
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const [newTagInput, setNewTagInput] = useState('');
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [replaceQuery, setReplaceQuery] = useState('');
+  const [matchCursor, setMatchCursor] = useState(0);
   const [editorMode, setEditorMode] = useState<'split' | 'edit' | 'preview' | 'graph'>('split');
   const [showListDrawer, setShowListDrawer] = useState(!isSplitMode);
   const [showOutlineDrawer, setShowOutlineDrawer] = useState(!isSplitMode);
@@ -87,6 +106,30 @@ export const NotesView: React.FC = () => {
   useEffect(() => {
     void refreshList(focusEntityId ?? undefined);
   }, [focusEntityId]);
+
+  // Listen for external note updates (e.g. PDF reader excerpt appended in split-pane mode)
+  useEffect(() => {
+    const onExternalUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ noteId?: string }>).detail;
+      void refreshList(detail?.noteId ?? activeNote?.id);
+    };
+    window.addEventListener('quietsill:note-updated', onExternalUpdate);
+    return () => window.removeEventListener('quietsill:note-updated', onExternalUpdate);
+  }, [activeNote?.id]);
+
+  // In-note Ctrl+F shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setFindOpen(true);
+      } else if (e.key === 'Escape' && findOpen) {
+        setFindOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [findOpen]);
 
   const triggerAutoSave = (doc: NoteDoc) => {
     setDirty(true);
@@ -256,16 +299,130 @@ export const NotesView: React.FC = () => {
     }
   };
 
+  const allFolders = useMemo(() => {
+    const set = new Set<string>();
+    metas.forEach((m) => set.add(m.folder || '默认笔记本'));
+    return ['全部', ...Array.from(set)];
+  }, [metas]);
+
+  const allTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    metas.forEach((m) => {
+      (m.tags ?? []).forEach((t) => {
+        counts.set(t, (counts.get(t) ?? 0) + 1);
+      });
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([tag, count]) => ({ tag, count }));
+  }, [metas]);
+
   const filteredMetas = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    if (!q) return metas;
-    return metas.filter(
-      (m) =>
+    return metas.filter((m) => {
+      if (selectedFolder !== '全部' && (m.folder || '默认笔记本') !== selectedFolder) return false;
+      if (selectedTag && !(m.tags ?? []).includes(selectedTag)) return false;
+      if (!q) return true;
+      return (
         m.title.toLowerCase().includes(q) ||
         m.folder.toLowerCase().includes(q) ||
-        m.excerpt.toLowerCase().includes(q)
-    );
-  }, [metas, filter]);
+        m.excerpt.toLowerCase().includes(q) ||
+        (m.tags ?? []).some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [metas, filter, selectedFolder, selectedTag]);
+
+  const groupedMetas = useMemo(() => {
+    const map = new Map<string, NoteMeta[]>();
+    for (const m of filteredMetas) {
+      const f = m.folder || '默认笔记本';
+      const arr = map.get(f) ?? [];
+      arr.push(m);
+      map.set(f, arr);
+    }
+    return Array.from(map.entries());
+  }, [filteredMetas]);
+
+  const findMatches = useMemo(() => {
+    if (!activeNote || !findQuery) return [];
+    const indices: number[] = [];
+    const hay = activeNote.content.toLowerCase();
+    const needle = findQuery.toLowerCase();
+    let pos = 0;
+    while (needle.length > 0) {
+      const idx = hay.indexOf(needle, pos);
+      if (idx === -1) break;
+      indices.push(idx);
+      pos = idx + needle.length;
+    }
+    return indices;
+  }, [activeNote?.content, findQuery]);
+
+  const jumpToMatch = (idx: number) => {
+    if (!activeNote || findMatches.length === 0) return;
+    const safeIdx = ((idx % findMatches.length) + findMatches.length) % findMatches.length;
+    setMatchCursor(safeIdx);
+    const start = findMatches[safeIdx];
+    const ta = textareaRef.current;
+    if (ta) {
+      if (editorMode === 'preview' || editorMode === 'graph') setEditorMode('edit');
+      ta.focus();
+      ta.setSelectionRange(start, start + findQuery.length);
+    }
+  };
+
+  const handleReplaceOne = () => {
+    if (!activeNote || findMatches.length === 0) return;
+    const safeIdx = Math.min(matchCursor, findMatches.length - 1);
+    const start = findMatches[safeIdx];
+    const nextContent =
+      activeNote.content.slice(0, start) +
+      replaceQuery +
+      activeNote.content.slice(start + findQuery.length);
+    const next = { ...activeNote, content: nextContent };
+    setActiveNote(next);
+    triggerAutoSave(next);
+    pushToast('已替换当前匹配项', 'info');
+  };
+
+  const handleReplaceAll = () => {
+    if (!activeNote || !findQuery || findMatches.length === 0) return;
+    const escaped = findQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const nextContent = activeNote.content.replace(new RegExp(escaped, 'gi'), replaceQuery);
+    const next = { ...activeNote, content: nextContent };
+    setActiveNote(next);
+    triggerAutoSave(next);
+    pushToast(`已批量替换 ${findMatches.length} 处匹配`, 'success');
+  };
+
+  const wordStats = useMemo(
+    () =>
+      activeNote
+        ? countWordsAndReadingMinutes(activeNote.content)
+        : { words: 0, cjkChars: 0, latinWords: 0, readingMinutes: 0 },
+    [activeNote?.content]
+  );
+
+  const handleAddTag = () => {
+    if (!activeNote) return;
+    const tag = newTagInput.trim().replace(/^#/, '');
+    if (!tag) return;
+    if ((activeNote.tags ?? []).includes(tag)) {
+      setNewTagInput('');
+      return;
+    }
+    const next = { ...activeNote, tags: [...(activeNote.tags ?? []), tag] };
+    setActiveNote(next);
+    triggerAutoSave(next);
+    setNewTagInput('');
+  };
+
+  const handleRemoveTag = (tag: string) => {
+    if (!activeNote) return;
+    const next = { ...activeNote, tags: (activeNote.tags ?? []).filter((t) => t !== tag) };
+    setActiveNote(next);
+    triggerAutoSave(next);
+  };
 
   const outline = useMemo(
     () => (activeNote ? extractOutline(activeNote.content) : []),
@@ -338,46 +495,136 @@ export const NotesView: React.FC = () => {
           </div>
         </div>
 
-        <div className="p-2.5">
+        <div className="space-y-2 border-b border-line p-2.5">
           <div className="flex items-center gap-2 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-xs">
             <Search className="h-3.5 w-3.5 text-ink-muted" />
             <input
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              placeholder="筛选笔记..."
+              placeholder="筛选标题、文件夹或标签..."
               className="w-full bg-transparent outline-none"
             />
           </div>
+
+          {/* Folder Filter Pills */}
+          <div className="flex flex-wrap gap-1">
+            {allFolders.map((f) => (
+              <button
+                key={f}
+                onClick={() => setSelectedFolder(f)}
+                className={`flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] transition ${
+                  selectedFolder === f
+                    ? 'bg-accent text-white font-semibold'
+                    : 'bg-surface text-ink-muted hover:text-ink'
+                }`}
+              >
+                {f !== '全部' && <Folder className="h-2.5 w-2.5" />}
+                <span>{f}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* Tag Filter Pills */}
+          {allTags.length > 0 && (
+            <div className="flex flex-wrap gap-1 pt-0.5">
+              {selectedTag && (
+                <button
+                  onClick={() => setSelectedTag(null)}
+                  className="rounded-md bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-medium text-rose-500"
+                >
+                  清除 #{selectedTag} ×
+                </button>
+              )}
+              {allTags.slice(0, 8).map(({ tag, count }) => (
+                <button
+                  key={tag}
+                  onClick={() => setSelectedTag((cur) => (cur === tag ? null : tag))}
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] transition ${
+                    selectedTag === tag
+                      ? 'bg-violet-500 text-white font-semibold'
+                      : 'bg-surface-muted text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  #{tag} <span className="opacity-60">{count}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        <div className="flex-1 space-y-1 overflow-y-auto px-2.5 pb-4">
-          {filteredMetas.map((m) => (
-            <button
-              key={m.id}
-              onClick={() =>
-                void getApi()
-                  .notes.get(m.id)
-                  .then((doc) => {
-                    if (doc) {
-                      setActiveNote(doc);
-                      if (isSplitMode) setShowListDrawer(false);
-                    }
-                  })
-              }
-              className={`block w-full rounded-xl p-2.5 text-left transition ${
-                activeNote?.id === m.id
-                  ? 'bg-accent/15 text-ink ring-1 ring-accent/40'
-                  : 'hover:bg-surface-muted'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1">
-                <span className="truncate text-xs font-semibold">{m.title}</span>
-                {m.pinned && <Pin className="h-3 w-3 shrink-0 text-accent" />}
-              </div>
-              <div className="mt-1 truncate text-[11px] text-ink-muted">{m.excerpt || '空白笔记'}</div>
-              <div className="mt-1 text-[10px] text-ink-muted/80">{m.folder}</div>
-            </button>
-          ))}
+        <div className="flex-1 space-y-2 overflow-y-auto px-2.5 py-2.5">
+          {groupedMetas.length === 0 ? (
+            <div className="py-10 text-center text-xs text-ink-muted">未找到匹配的笔记</div>
+          ) : (
+            groupedMetas.map(([folderName, list]) => {
+              const isCollapsed = Boolean(collapsedFolders[folderName]);
+              return (
+                <div key={folderName} className="space-y-1">
+                  {selectedFolder === '全部' && (
+                    <button
+                      onClick={() =>
+                        setCollapsedFolders((prev) => ({
+                          ...prev,
+                          [folderName]: !prev[folderName],
+                        }))
+                      }
+                      className="flex w-full items-center gap-1 px-1.5 py-1 text-[11px] font-semibold text-ink-muted hover:text-ink"
+                    >
+                      {isCollapsed ? (
+                        <ChevronRight className="h-3 w-3" />
+                      ) : (
+                        <ChevronDown className="h-3 w-3" />
+                      )}
+                      <Folder className="h-3 w-3 text-accent/80" />
+                      <span className="truncate">{folderName}</span>
+                      <span className="ml-auto font-mono text-[10px] opacity-70">{list.length}</span>
+                    </button>
+                  )}
+                  {!isCollapsed &&
+                    list.map((m) => (
+                      <button
+                        key={m.id}
+                        onClick={() =>
+                          void getApi()
+                            .notes.get(m.id)
+                            .then((doc) => {
+                              if (doc) {
+                                setActiveNote(doc);
+                                if (isSplitMode) setShowListDrawer(false);
+                              }
+                            })
+                        }
+                        className={`block w-full rounded-xl p-2.5 text-left transition ${
+                          activeNote?.id === m.id
+                            ? 'bg-accent/15 text-ink ring-1 ring-accent/40'
+                            : 'hover:bg-surface-muted'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate text-xs font-semibold">{m.title}</span>
+                          {m.pinned && <Pin className="h-3 w-3 shrink-0 text-accent" />}
+                        </div>
+                        <div className="mt-1 truncate text-[11px] text-ink-muted">
+                          {m.excerpt || '空白笔记'}
+                        </div>
+                        {(m.tags ?? []).length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {(m.tags ?? []).slice(0, 3).map((t) => (
+                              <span
+                                key={t}
+                                className="rounded bg-surface-muted px-1.5 py-0.5 text-[10px] text-ink-muted"
+                              >
+                                #{t}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </button>
+                    ))}
+                </div>
+              );
+            })
+          )}
         </div>
 
         <div className="border-t border-line p-2.5">
@@ -588,6 +835,15 @@ export const NotesView: React.FC = () => {
 
               <div className="ml-auto flex shrink-0 items-center gap-0.5">
                 <button
+                  onClick={() => setFindOpen((o) => !o)}
+                  title="笔记内查找与替换 (Ctrl+F)"
+                  className={`rounded-lg p-1.5 ${
+                    findOpen ? 'bg-accent/15 text-accent' : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  <Search className="h-3.5 w-3.5" />
+                </button>
+                <button
                   onClick={() => {
                     const next = { ...activeNote, pinned: !activeNote.pinned };
                     setActiveNote(next);
@@ -609,7 +865,140 @@ export const NotesView: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {/* Row 3: Compact Folder & Tags Metadata Strip */}
+            <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
+              <div className="flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-0.5 text-ink-muted">
+                <Folder className="h-3 w-3 text-accent" />
+                <input
+                  list="quietsill-note-folders"
+                  value={activeNote.folder}
+                  onChange={(e) => {
+                    const next = { ...activeNote, folder: e.target.value };
+                    setActiveNote(next);
+                    triggerAutoSave(next);
+                  }}
+                  placeholder="文件夹"
+                  className="w-24 bg-transparent text-[11px] font-medium text-ink outline-none"
+                />
+                <datalist id="quietsill-note-folders">
+                  {allFolders
+                    .filter((f) => f !== '全部')
+                    .map((f) => (
+                      <option key={f} value={f} />
+                    ))}
+                </datalist>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1">
+                {(activeNote.tags ?? []).map((t) => (
+                  <span
+                    key={t}
+                    className="inline-flex items-center gap-1 rounded-md bg-accent/12 px-1.5 py-0.5 text-[11px] font-medium text-accent"
+                  >
+                    #{t}
+                    <button
+                      onClick={() => handleRemoveTag(t)}
+                      className="hover:text-rose-500"
+                      title="移除标签"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+                <div className="flex items-center gap-0.5 rounded-md border border-dashed border-line px-1.5 py-0.5">
+                  <Hash className="h-2.5 w-2.5 text-ink-muted" />
+                  <input
+                    value={newTagInput}
+                    onChange={(e) => setNewTagInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddTag();
+                      }
+                    }}
+                    placeholder="加标签回车"
+                    className="w-16 bg-transparent text-[11px] outline-none placeholder:text-ink-muted/70"
+                  />
+                </div>
+              </div>
+            </div>
           </div>
+
+          {/* In-Note Ctrl+F Find & Replace Bar */}
+          {findOpen && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-muted/70 px-3.5 py-2 text-xs">
+              <div className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1">
+                <Search className="h-3.5 w-3.5 text-ink-muted" />
+                <input
+                  autoFocus
+                  value={findQuery}
+                  onChange={(e) => {
+                    setFindQuery(e.target.value);
+                    setMatchCursor(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      jumpToMatch(matchCursor + (e.shiftKey ? -1 : 1));
+                    }
+                  }}
+                  placeholder="查找内容..."
+                  className="w-36 bg-transparent text-xs outline-none"
+                />
+                <span className="font-mono text-[10px] text-ink-muted">
+                  {findMatches.length > 0
+                    ? `${Math.min(matchCursor + 1, findMatches.length)}/${findMatches.length}`
+                    : '0/0'}
+                </span>
+                <button
+                  onClick={() => jumpToMatch(matchCursor - 1)}
+                  title="上一处"
+                  className="rounded p-0.5 hover:bg-surface-muted"
+                >
+                  <ChevronUp className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  onClick={() => jumpToMatch(matchCursor + 1)}
+                  title="下一处"
+                  className="rounded p-0.5 hover:bg-surface-muted"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1">
+                <Replace className="h-3.5 w-3.5 text-ink-muted" />
+                <input
+                  value={replaceQuery}
+                  onChange={(e) => setReplaceQuery(e.target.value)}
+                  placeholder="替换为..."
+                  className="w-32 bg-transparent text-xs outline-none"
+                />
+              </div>
+
+              <button
+                onClick={handleReplaceOne}
+                disabled={findMatches.length === 0}
+                className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs hover:border-accent disabled:opacity-40"
+              >
+                替换
+              </button>
+              <button
+                onClick={handleReplaceAll}
+                disabled={findMatches.length === 0}
+                className="rounded-lg bg-accent px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-40"
+              >
+                全部替换
+              </button>
+              <button
+                onClick={() => setFindOpen(false)}
+                className="ml-auto rounded p-1 text-ink-muted hover:bg-surface-muted"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* Slash Quick Menu */}
           {slashOpen && (
@@ -675,7 +1064,10 @@ export const NotesView: React.FC = () => {
           </div>
 
           <div className="flex items-center justify-between gap-3 border-t border-line bg-surface-elevated px-4 py-1.5 text-[11px] text-ink-muted">
-            <span className="truncate">本地文件：notes/{activeNote.id}.md</span>
+            <span className="truncate">
+              {wordStats.words.toLocaleString()} 字 · 约 {wordStats.readingMinutes} 分钟阅读 ·{' '}
+              notes/{activeNote.id}.md
+            </span>
             <span className="shrink-0 whitespace-nowrap">{dirty ? '保存中...' : '已自动保存'}</span>
           </div>
         </div>

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   BellOff,
+  BookOpen,
   CalendarCheck,
   CalendarClock,
   CalendarDays,
@@ -9,6 +10,7 @@ import {
   FileText,
   GitBranch,
   Home,
+  Keyboard,
   Moon,
   Network,
   PanelLeftClose,
@@ -37,6 +39,7 @@ export const CORE_MODULE_META: Record<
   checkin: { label: '每日签到', shortDesc: '心情打卡 · 365天热力图', icon: CalendarCheck },
   todos: { label: '四象限待办', shortDesc: '子任务进度 · 统计分析', icon: CheckSquare },
   notes: { label: '双链笔记', shortDesc: 'Markdown · 公式 · 反向链接', icon: FileText },
+  pdf: { label: 'PDF 精读器', shortDesc: '离线阅读 · 双屏带页码摘录', icon: BookOpen },
   mindmap: { label: '思维导图', shortDesc: '快捷键 · Markdown 互转', icon: Network },
   flowchart: { label: '流程图', shortDesc: '拖拽连线 · 自动排版', icon: GitBranch },
 };
@@ -49,6 +52,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const dndStatus = useAppStore((s) => s.dndStatus);
   const toggleDnd = useAppStore((s) => s.toggleDnd);
   const setCommandOpen = useAppStore((s) => s.setCommandOpen);
+  const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
   const updateConfig = useAppStore((s) => s.updateConfig);
   const toggleFloatingTimer = useAppStore((s) => s.toggleFloatingTimer);
   const floatingTimerOpen = useAppStore((s) => s.floatingTimerOpen);
@@ -262,6 +266,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               }`}
             >
               <PictureInPicture2 className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              onClick={() => setShortcutsOpen(true)}
+              title="快捷键速查卡 (Ctrl+/)"
+              className="rounded-lg p-1.5 text-ink-muted transition hover:bg-surface-muted hover:text-ink"
+            >
+              <Keyboard className="h-3.5 w-3.5" />
             </button>
 
             <button

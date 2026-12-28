@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarCheck, CheckCircle2, Clock, Flame, Sparkles, Trophy } from 'lucide-react';
+import { BarChart3, CalendarCheck, CheckCircle2, Clock, Flame, Sparkles, Trophy } from 'lucide-react';
 import { getApi } from '@/core/api';
 import { useAppStore } from '@/store/useAppStore';
 import type { CheckinRecord, CheckinStats, MoodType } from '@/types/workbench';
+import { FocusInsightsPanel } from './FocusInsightsPanel';
 import { WeeklyReviewModal } from './WeeklyReviewModal';
 import { YearlyHeatmap } from './YearlyHeatmap';
 
@@ -30,6 +31,7 @@ export const CheckinView: React.FC = () => {
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<'checkin' | 'insights'>('checkin');
 
   const loadAll = async () => {
     const [list, st] = await Promise.all([getApi().checkin.list(), getApi().checkin.stats()]);
@@ -81,21 +83,46 @@ export const CheckinView: React.FC = () => {
               记录每日心流状态与案头反思，365 天足迹与番茄专注时长自动联动
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex rounded-xl border border-line bg-surface-elevated p-1 text-xs font-medium">
+              <button
+                onClick={() => setActiveTab('checkin')}
+                className={`flex items-center gap-1 rounded-lg px-3 py-1.5 ${
+                  activeTab === 'checkin' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <CalendarCheck className="h-3.5 w-3.5" /> 签到与热力图
+              </button>
+              <button
+                onClick={() => setActiveTab('insights')}
+                className={`flex items-center gap-1 rounded-lg px-3 py-1.5 ${
+                  activeTab === 'insights' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" /> 专注时段洞察
+              </button>
+            </div>
             <button
               onClick={() => setReviewOpen(true)}
               className="flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-110"
             >
               <Sparkles className="h-3.5 w-3.5" /> 一键生成周报复盘
             </button>
-            <button
-              onClick={() => handleSelectDate(todayStr())}
-              className="rounded-xl border border-line bg-surface-elevated px-3.5 py-2 text-xs font-semibold hover:border-accent"
-            >
-              回到今天 ({todayStr()})
-            </button>
+            {activeTab === 'checkin' && (
+              <button
+                onClick={() => handleSelectDate(todayStr())}
+                className="rounded-xl border border-line bg-surface-elevated px-3.5 py-2 text-xs font-semibold hover:border-accent"
+              >
+                回到今天 ({todayStr()})
+              </button>
+            )}
           </div>
         </div>
+
+        {activeTab === 'insights' ? (
+          <FocusInsightsPanel />
+        ) : (
+          <>
 
         {/* Summary Cards */}
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -236,6 +263,8 @@ export const CheckinView: React.FC = () => {
             </div>
           </div>
         </div>
+          </>
+        )}
       </div>
       <WeeklyReviewModal open={reviewOpen} onClose={() => setReviewOpen(false)} />
     </div>

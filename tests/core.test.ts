@@ -7,7 +7,12 @@ import {
   markdownToMindMap,
   mindMapToMarkdown,
 } from '../src/modules/mindmap/markdownBridge';
-import { extractOutline, extractWikiLinks } from '../src/modules/notes/markdownCodec';
+import {
+  countWordsAndReadingMinutes,
+  extractOutline,
+  extractWikiLinks,
+} from '../src/modules/notes/markdownCodec';
+import { computeFocusInsights } from '../src/modules/checkin/focusInsights';
 import { extractFlashcardsFromMarkdown } from '../src/modules/notes/noteConverters';
 import {
   flowchartToMermaid,
@@ -253,5 +258,62 @@ describe('QuietSill Core Modules', () => {
     expect(compareSemver('v1.2.0', '1.1.9')).toBe(1);
     expect(compareSemver('1.0.2', 'v1.0.2')).toBe(0);
     expect(compareSemver('1.0.1', '1.0.2')).toBe(-1);
+  });
+
+  it('counts CJK + Latin words and reading minutes cleanly for Markdown notes', () => {
+    const md = '# 社会学理论\n布迪厄提出了 **Habitus** 与 `Capital` 概念。\n```ts\nconst ignored = 123;\n```';
+    const stats = countWordsAndReadingMinutes(md);
+    expect(stats.cjkChars).toBe(14);
+    expect(stats.latinWords).toBe(1); // Habitus (`Capital` in inline code is stripped)
+    expect(stats.words).toBe(15);
+    expect(stats.readingMinutes).toBe(1);
+  });
+
+  it('computes 24-hour focus insights, golden peak window, and task breakdown', () => {
+    const now = new Date('2026-12-28T15:00:00');
+    const mkIso = (dateStr: string) => new Date(dateStr).toISOString();
+    const sessions = [
+      {
+        id: 'p1',
+        mode: 'countdown' as const,
+        phase: 'work' as const,
+        durationMinutes: 50,
+        todoId: 't1',
+        todoTitle: '文学概论复习',
+        completed: true,
+        startedAt: mkIso('2026-12-28T20:10:00'),
+        endedAt: mkIso('2026-12-28T21:00:00'),
+      },
+      {
+        id: 'p2',
+        mode: 'countdown' as const,
+        phase: 'work' as const,
+        durationMinutes: 25,
+        todoId: 't1',
+        todoTitle: '文学概论复习',
+        completed: true,
+        startedAt: mkIso('2026-12-28T21:05:00'),
+        endedAt: mkIso('2026-12-28T21:30:00'),
+      },
+      {
+        id: 'p3',
+        mode: 'countdown' as const,
+        phase: 'work' as const,
+        durationMinutes: 25,
+        todoId: null,
+        todoTitle: null,
+        completed: true,
+        startedAt: mkIso('2026-12-27T09:00:00'),
+        endedAt: mkIso('2026-12-27T09:25:00'),
+      },
+    ];
+    const insights = computeFocusInsights(sessions, 7, now.getTime());
+    expect(insights.totalMinutes).toBe(100);
+    expect(insights.longestSessionMinutes).toBe(50);
+    expect(insights.peakWindowLabel).toBe('20:00 – 22:00');
+    expect(insights.byTask[0].name).toBe('文学概论复习');
+    expect(insights.byTask[0].percent).toBe(75);
+    expect(insights.byTask[1].name).toBe('自由专注');
+    expect(insights.byTask[1].percent).toBe(25);
   });
 });

@@ -71,3 +71,28 @@ export function extractWikiLinks(md: string): string[] {
     new Set(matches.map((m) => m.slice(2, -2).split(/[|#]/)[0].trim()).filter(Boolean))
   );
 }
+
+export function countWordsAndReadingMinutes(md: string): {
+  words: number;
+  cjkChars: number;
+  latinWords: number;
+  readingMinutes: number;
+} {
+  const cleaned = md
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`]*`/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[#>*_~\-|]/g, ' ');
+
+  const cjkMatches = cleaned.match(/[\u4e00-\u9fff\u3400-\u4dbf]/g) ?? [];
+  const latinMatches = cleaned
+    .replace(/[\u4e00-\u9fff\u3400-\u4dbf]/g, ' ')
+    .match(/[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*/g) ?? [];
+
+  const cjkChars = cjkMatches.length;
+  const latinWords = latinMatches.length;
+  const words = cjkChars + latinWords;
+  const readingMinutes = words === 0 ? 0 : Math.max(1, Math.ceil(cjkChars / 320 + latinWords / 200));
+  return { words, cjkChars, latinWords, readingMinutes };
+}

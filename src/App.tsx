@@ -3,6 +3,7 @@ import { ArrowLeftRight, Columns2, X } from 'lucide-react';
 import { ToastStack } from '@/components/common/Toast';
 import { AppShell, CORE_MODULE_META } from '@/components/layout/AppShell';
 import { CommandPalette } from '@/components/layout/CommandPalette';
+import { ShortcutsModal } from '@/components/layout/ShortcutsModal';
 import { getApi } from '@/core/api';
 import { CalendarView } from '@/modules/calendar/CalendarView';
 import { CheckinView } from '@/modules/checkin/CheckinView';
@@ -10,6 +11,7 @@ import { DashboardView } from '@/modules/dashboard/DashboardView';
 import { FlowchartView } from '@/modules/flowchart/FlowchartView';
 import { MindMapView } from '@/modules/mindmap/MindMapView';
 import { NotesView } from '@/modules/notes/NotesView';
+import { PdfReaderView } from '@/modules/pdf/PdfReaderView';
 import { PluginCenterView } from '@/modules/plugins/PluginCenterView';
 import { PluginHostView } from '@/modules/plugins/PluginHostView';
 import { PomodoroView } from '@/modules/pomodoro/PomodoroView';
@@ -126,6 +128,7 @@ export const App: React.FC = () => {
     if (viewId === 'checkin') return <CheckinView />;
     if (viewId === 'todos') return <TodosView />;
     if (viewId === 'notes') return <NotesView />;
+    if (viewId === 'pdf') return <PdfReaderView />;
     if (viewId === 'mindmap') return <MindMapView />;
     if (viewId === 'flowchart') return <FlowchartView />;
     if (viewId === 'plugins') return <PluginCenterView />;
@@ -139,6 +142,7 @@ export const App: React.FC = () => {
 
   const splitOptions: Array<{ id: NavViewId; label: string }> = [
     { id: 'notes', label: CORE_MODULE_META.notes.label },
+    { id: 'pdf', label: CORE_MODULE_META.pdf.label },
     { id: 'mindmap', label: CORE_MODULE_META.mindmap.label },
     { id: 'flowchart', label: CORE_MODULE_META.flowchart.label },
     { id: 'calendar', label: CORE_MODULE_META.calendar.label },
@@ -290,6 +294,7 @@ export const App: React.FC = () => {
         )}
       </AppShell>
       <CommandPalette />
+      <ShortcutsModal />
       <ToastStack />
     </>
   );

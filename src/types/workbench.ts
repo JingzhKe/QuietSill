@@ -5,6 +5,7 @@ export type CoreModuleId =
   | 'calendar'
   | 'todos'
   | 'notes'
+  | 'pdf'
   | 'mindmap'
   | 'flowchart';
 
@@ -162,6 +163,23 @@ export interface UpdateCheckResult {
   notes: string;
   assets: Array<{ name: string; downloadUrl: string; size: number }>;
   error?: string;
+}
+
+export interface AutoSnapshotInfo {
+  fileName: string;
+  filePath: string;
+  date: string;
+  sizeBytes: number;
+}
+
+export interface PdfDocEntry {
+  id: string;
+  title: string;
+  filePath: string;
+  lastPage: number;
+  linkedNoteId: string | null;
+  addedAt: string;
+  lastOpenedAt: string;
 }
 
 export interface PomodoroSession {
@@ -365,6 +383,18 @@ export interface QuietSillAPI {
     updateConfig: (patch: Partial<AppConfig>) => Promise<AppConfig>;
     openDataDir: () => Promise<void>;
     exportBackupZip: () => Promise<{ canceled?: boolean; filePath?: string }>;
+    importBackupZip: () => Promise<{
+      canceled?: boolean;
+      restored?: boolean;
+      safetySnapshotPath?: string;
+      error?: string;
+    }>;
+    listAutoSnapshots: () => Promise<AutoSnapshotInfo[]>;
+    createSnapshotNow: () => Promise<AutoSnapshotInfo>;
+    restoreAutoSnapshot: (fileName: string) => Promise<{
+      restored: boolean;
+      safetySnapshotPath?: string;
+    }>;
     setFullscreen: (flag: boolean) => Promise<boolean>;
     toggleFloatingTimer: (show?: boolean) => Promise<boolean>;
     syncFloatingTimer: (payload: FloatingTimerPayload) => void;
@@ -516,6 +546,23 @@ export interface QuietSillAPI {
     restore: (kind: 'note' | 'todo', id: string) => Promise<void>;
     purge: (kind: 'note' | 'todo', id: string) => Promise<void>;
     empty: () => Promise<void>;
+  };
+  pdf: {
+    list: () => Promise<PdfDocEntry[]>;
+    openDialog: () => Promise<PdfDocEntry | null>;
+    updateMeta: (
+      id: string,
+      patch: Partial<Pick<PdfDocEntry, 'title' | 'lastPage' | 'linkedNoteId'>>
+    ) => Promise<PdfDocEntry>;
+    remove: (id: string) => Promise<void>;
+    appendExcerptToNote: (input: {
+      noteId?: string | null;
+      newNoteTitle?: string;
+      pdfTitle: string;
+      page: number;
+      excerpt: string;
+      comment?: string;
+    }) => Promise<NoteDoc>;
   };
 }
 

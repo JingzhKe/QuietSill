@@ -4,13 +4,16 @@ import {
   BellOff,
   ExternalLink,
   FolderOpen,
+  History,
   Keyboard,
   Monitor,
   Moon,
   Palette,
   RefreshCw,
+  RotateCcw,
   Sun,
   Timer,
+  Upload,
   Volume2,
 } from 'lucide-react';
 import { ambientAudio } from '@/core/ambientSound';
@@ -18,7 +21,12 @@ import { getApi } from '@/core/api';
 import { THEME_PRESETS } from '@/core/themes';
 import { useAppStore } from '@/store/useAppStore';
 import { usePomodoroStore } from '@/store/usePomodoroStore';
-import type { ColorMode, PomodoroChimePreset, UpdateCheckResult } from '@/types/workbench';
+import type {
+  AutoSnapshotInfo,
+  ColorMode,
+  PomodoroChimePreset,
+  UpdateCheckResult,
+} from '@/types/workbench';
 
 const CHIME_OPTIONS: Array<{ id: PomodoroChimePreset; label: string }> = [
   { id: 'bell', label: '颂钵清音' },
@@ -47,6 +55,14 @@ export const SettingsView: React.FC = () => {
   const [shortcutInput, setShortcutInput] = useState('Alt+Space');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [snapshots, setSnapshots] = useState<AutoSnapshotInfo[]>([]);
+  const [restoring, setRestoring] = useState(false);
+
+  const loadSnapshots = () => {
+    void getApi()
+      .system.listAutoSnapshots()
+      .then((list) => setSnapshots(list));
+  };
 
   useEffect(() => {
     void getApi()
@@ -55,6 +71,7 @@ export const SettingsView: React.FC = () => {
         setDataDir(info.dataDir);
         setAppVersion(info.version);
       });
+    loadSnapshots();
   }, []);
 
   useEffect(() => {
@@ -71,6 +88,46 @@ export const SettingsView: React.FC = () => {
     const res = await getApi().system.exportBackupZip();
     if (!res.canceled && res.filePath) {
       pushToast(`整库备份已导出至：${res.filePath}`, 'success');
+    }
+  };
+
+  const handleImportBackup = async () => {
+    setRestoring(true);
+    try {
+      const res = await getApi().system.importBackupZip();
+      if (res.canceled) return;
+      if (res.restored) {
+        pushToast('工作区已从 .zip 还原（还原前已自动保存安全快照），正在刷新界面...', 'success');
+        window.setTimeout(() => window.location.reload(), 900);
+      } else {
+        pushToast(res.error || '还原失败，请检查备份包是否完整', 'error');
+      }
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleCreateSnapshotNow = async () => {
+    const snap = await getApi().system.createSnapshotNow();
+    loadSnapshots();
+    pushToast(`已创建本地快照：${snap.fileName}`, 'success');
+  };
+
+  const handleRestoreSnapshot = async (fileName: string) => {
+    if (!window.confirm(`确定要回滚到快照「${fileName}」吗？\n还原前系统会自动保存当前状态的保护快照。`)) {
+      return;
+    }
+    setRestoring(true);
+    try {
+      const res = await getApi().system.restoreAutoSnapshot(fileName);
+      if (res.restored) {
+        pushToast('已成功回滚至所选快照，正在刷新界面...', 'success');
+        window.setTimeout(() => window.location.reload(), 900);
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '回滚快照失败', 'error');
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -458,6 +515,56 @@ export const SettingsView: React.FC = () => {
             >
               <Archive className="h-4 w-4" /> 一键导出 .zip 全量备份
             </button>
+            <button
+              disabled={restoring}
+              onClick={() => void handleImportBackup()}
+              className="flex items-center gap-1.5 rounded-xl border border-accent/50 bg-accent/10 px-4 py-2 text-xs font-semibold text-accent hover:bg-accent hover:text-white disabled:opacity-50"
+            >
+              <Upload className="h-4 w-4" /> 从 .zip 备份还原工作区
+            </button>
+            <button
+              onClick={() => void handleCreateSnapshotNow()}
+              className="flex items-center gap-1.5 rounded-xl border border-line bg-surface px-4 py-2 text-xs font-semibold hover:border-accent"
+            >
+              <History className="h-4 w-4" /> 立即生成本地快照
+            </button>
+          </div>
+
+          <div className="pt-2">
+            <div className="mb-2 flex items-center justify-between text-xs">
+              <span className="font-semibold text-ink-muted">
+                自动每日本地快照（默认保留最近 7 天 · 存于 .snapshots/）
+              </span>
+              <span className="text-[11px] text-ink-muted">共 {snapshots.length} 份</span>
+            </div>
+            {snapshots.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-line px-3 py-3 text-xs text-ink-muted">
+                暂无本地快照，点击「立即生成本地快照」或重启应用即可自动创建。
+              </div>
+            ) : (
+              <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
+                {snapshots.map((s) => (
+                  <div
+                    key={s.fileName}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-mono font-medium">{s.fileName}</div>
+                      <div className="text-[11px] text-ink-muted">
+                        日期 {s.date} · {(s.sizeBytes / 1024).toFixed(1)} KB
+                      </div>
+                    </div>
+                    <button
+                      disabled={restoring}
+                      onClick={() => void handleRestoreSnapshot(s.fileName)}
+                      className="flex shrink-0 items-center gap-1 rounded-lg border border-line px-2.5 py-1 text-xs font-medium text-ink hover:border-accent hover:text-accent disabled:opacity-50"
+                    >
+                      <RotateCcw className="h-3 w-3" /> 回滚此快照
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </section>
 

@@ -8,6 +8,10 @@ const api: QuietSillAPI = {
     updateConfig: (patch) => ipcRenderer.invoke('system:updateConfig', patch),
     openDataDir: () => ipcRenderer.invoke('system:openDataDir'),
     exportBackupZip: () => ipcRenderer.invoke('system:exportBackupZip'),
+    importBackupZip: () => ipcRenderer.invoke('system:importBackupZip'),
+    listAutoSnapshots: () => ipcRenderer.invoke('system:listAutoSnapshots'),
+    createSnapshotNow: () => ipcRenderer.invoke('system:createSnapshotNow'),
+    restoreAutoSnapshot: (fileName) => ipcRenderer.invoke('system:restoreAutoSnapshot', fileName),
     setFullscreen: (flag) => ipcRenderer.invoke('system:setFullscreen', flag),
     toggleFloatingTimer: (show) => ipcRenderer.invoke('system:toggleFloatingTimer', show),
     syncFloatingTimer: (payload: FloatingTimerPayload) =>
@@ -140,6 +144,13 @@ const api: QuietSillAPI = {
     restore: (kind, id) => ipcRenderer.invoke('trash:restore', kind, id),
     purge: (kind, id) => ipcRenderer.invoke('trash:purge', kind, id),
     empty: () => ipcRenderer.invoke('trash:empty'),
+  },
+  pdf: {
+    list: () => ipcRenderer.invoke('pdf:list'),
+    openDialog: () => ipcRenderer.invoke('pdf:openDialog'),
+    updateMeta: (id, patch) => ipcRenderer.invoke('pdf:updateMeta', id, patch),
+    remove: (id) => ipcRenderer.invoke('pdf:remove', id),
+    appendExcerptToNote: (input) => ipcRenderer.invoke('pdf:appendExcerptToNote', input),
   },
 };
 

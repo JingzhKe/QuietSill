@@ -20,7 +20,7 @@ import { registerIpcHandlers } from './ipc/handlers';
 import { PluginManager } from './plugins/pluginManager';
 import { dndManager } from './services/dndManager';
 import { seedInitialWorkspaceData } from './utils/seedData';
-import { getWorkspacePaths } from './workspace';
+import { createAutoSnapshot, getWorkspacePaths } from './workspace';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -329,10 +329,37 @@ function setupTray(): void {
 
 function registerMediaProtocol(pluginManager: PluginManager): void {
   const paths = getWorkspacePaths();
-  protocol.handle('quietsill-media', (request) => {
+  protocol.handle('quietsill-media', async (request) => {
     const url = new URL(request.url);
-    const bucket = url.hostname; // wallpapers | sounds | assets
+    const bucket = url.hostname; // wallpapers | sounds | assets | pdf-doc
     const fileName = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+
+    if (bucket === 'pdf-doc') {
+      try {
+        const pdfId = path.basename(fileName).replace(/\.pdf$/i, '');
+        if (!fs.existsSync(paths.pdfLibraryFile)) {
+          return new Response('PDF library empty', { status: 404 });
+        }
+        const entries = JSON.parse(fs.readFileSync(paths.pdfLibraryFile, 'utf-8')) as Array<{
+          id: string;
+          filePath: string;
+        }>;
+        const found = entries.find((e) => e.id === pdfId);
+        if (!found || !found.filePath || !fs.existsSync(found.filePath)) {
+          return new Response('PDF file not found on disk', { status: 404 });
+        }
+        const resp = await net.fetch(pathToFileURL(found.filePath).toString(), {
+          headers: request.headers,
+        });
+        const headers = new Headers(resp.headers);
+        headers.set('content-type', 'application/pdf');
+        headers.set('content-disposition', 'inline');
+        return new Response(resp.body, { status: resp.status, headers });
+      } catch {
+        return new Response('Failed to load PDF', { status: 500 });
+      }
+    }
+
     const safeName = path.basename(fileName);
 
     let dir = paths.assetsDir;
@@ -392,6 +419,10 @@ if (!gotLock) {
     db = new WorkbenchDatabase(paths.dbFile);
     await db.init();
     seedInitialWorkspaceData(db);
+    // Automatically take a daily local snapshot (keeps latest 7 days) without blocking startup
+    void createAutoSnapshot(7, false).catch((err) =>
+      console.warn('[snapshot] auto snapshot skipped:', err)
+    );
     await dndManager.recoverIfNeeded();
 
     const pluginManager = new PluginManager();

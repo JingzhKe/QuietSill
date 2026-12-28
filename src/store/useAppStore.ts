@@ -29,6 +29,7 @@ interface AppState {
   plugins: InstalledPlugin[];
   dndStatus: DndStatus;
   commandOpen: boolean;
+  shortcutsOpen: boolean;
   immersiveMode: boolean;
   floatingTimerOpen: boolean;
   toasts: ToastMessage[];
@@ -45,6 +46,7 @@ interface AppState {
   setMusicVolume: (vol: number) => void;
   toggleDnd: (force?: boolean) => Promise<void>;
   setCommandOpen: (open: boolean) => void;
+  setShortcutsOpen: (open: boolean) => void;
   setImmersiveMode: (flag: boolean) => Promise<void>;
   toggleFloatingTimer: (show?: boolean) => Promise<void>;
   getAllWallpapers: () => WallpaperItem[];
@@ -66,6 +68,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   plugins: [],
   dndStatus: { active: false, supported: false, mutedApps: [] },
   commandOpen: false,
+  shortcutsOpen: false,
   immersiveMode: false,
   floatingTimerOpen: false,
   toasts: [],
@@ -106,7 +109,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     const left = get().activeView;
     const companion: NavViewId =
-      left === 'notes'
+      left === 'pdf'
+        ? 'notes'
+        : left === 'notes'
         ? 'mindmap'
         : left === 'mindmap'
         ? 'notes'
@@ -175,6 +180,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setCommandOpen: (open) => set({ commandOpen: open }),
+  setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
 
   setImmersiveMode: async (flag) => {
     set({ immersiveMode: flag });

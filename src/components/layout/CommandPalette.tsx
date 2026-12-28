@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  BookOpen,
   BookTemplate,
   CalendarCheck,
   CalendarClock,
@@ -26,6 +27,7 @@ const STATIC_ACTIONS: Array<{ id: string; title: string; subtitle: string; view:
   { id: 'nav-checkin', title: '每日签到与热力图', subtitle: '打卡心情、学习感悟与连续记录', view: 'checkin' },
   { id: 'nav-todos', title: '四象限待办清单', subtitle: '任务拆分、完成度与专注时长', view: 'todos' },
   { id: 'nav-notes', title: '双链知识笔记', subtitle: 'Markdown、LaTeX 公式与双向链接', view: 'notes' },
+  { id: 'nav-pdf', title: '离线 PDF 文献精读器', subtitle: '本地阅读 PDF 并双屏带页码摘录到笔记', view: 'pdf' },
   { id: 'nav-mindmap', title: '思维导图', subtitle: '快捷键编辑、Markdown 互转与导出', view: 'mindmap' },
   { id: 'nav-flowchart', title: '流程图工作台', subtitle: '拖拽节点与 Dagre 自动排版', view: 'flowchart' },
   { id: 'nav-plugins', title: '插件中心 & AI 插件工坊', subtitle: '模块插拔与 AI 60 秒零编译造插件', view: 'plugins' },
@@ -108,6 +110,7 @@ export const CommandPalette: React.FC = () => {
     if (hit.targetView === 'timeblock') return <CalendarClock className="h-4 w-4 text-sky-500" />;
     if (hit.targetView === 'calendar') return <CalendarDays className="h-4 w-4 text-indigo-500" />;
     if (hit.targetView === 'checkin') return <CalendarCheck className="h-4 w-4 text-emerald-500" />;
+    if (hit.targetView === 'pdf') return <BookOpen className="h-4 w-4 text-rose-500" />;
     if (hit.targetView === 'settings') return <Settings className="h-4 w-4 text-ink-muted" />;
     return <Home className="h-4 w-4 text-accent" />;
   };

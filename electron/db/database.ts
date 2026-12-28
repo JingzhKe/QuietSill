@@ -5,6 +5,7 @@ import initSqlJs, { type Database, type SqlValue } from 'sql.js';
 export class WorkbenchDatabase {
   private db!: Database;
   private dbPath: string;
+  private wasmPath?: string;
   private saveTimer: NodeJS.Timeout | null = null;
 
   constructor(dbPath: string) {
@@ -12,8 +13,9 @@ export class WorkbenchDatabase {
   }
 
   async init(wasmPath?: string): Promise<void> {
+    if (wasmPath) this.wasmPath = wasmPath;
     const resolvedWasm =
-      wasmPath ??
+      this.wasmPath ??
       [
         path.join(__dirname, 'sql-wasm.wasm'),
         path.resolve(process.cwd(), 'dist-electron', 'sql-wasm.wasm'),
@@ -33,6 +35,19 @@ export class WorkbenchDatabase {
 
     this.migrate();
     this.flush();
+  }
+
+  async reload(): Promise<void> {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (this.db) {
+      try {
+        this.db.close();
+      } catch {}
+    }
+    await this.init(this.wasmPath);
   }
 
   private migrate(): void {
