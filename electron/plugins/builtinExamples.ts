@@ -129,19 +129,25 @@ const DEFAULT_CARDS = [
   { id: 'c2', front: 'Pomodoro 番茄工作法的核心节奏', back: '专注 25 分钟 + 短休 5 分钟，每 4 个周期进行 15 分钟长休，通过明确边界降低启动阻力。', level: 0, nextReview: Date.now() },
   { id: 'c3', front: '间隔重复 (Spaced Repetition) 为何有效？', back: '在遗忘临界点前主动提取记忆，可显著强化神经连接，比集中重复省时数倍。', level: 1, nextReview: Date.now() }
 ];
-let cards = DEFAULT_CARDS.slice();
+let cards = [];
 let revealed = false;
+let loaded = false;
 
 async function load() {
-  render();
   try {
     const saved = await window.QuietSillSDK.storage.get('cards');
-    if (Array.isArray(saved) && saved.length > 0) {
+    if (Array.isArray(saved)) {
       cards = saved;
-      render();
+    } else {
+      cards = DEFAULT_CARDS.slice();
+      await window.QuietSillSDK.storage.set('cards', cards);
     }
   } catch (err) {
     console.warn('Flashcards storage load fallback:', err);
+    if (!loaded) cards = DEFAULT_CARDS.slice();
+  } finally {
+    loaded = true;
+    render();
   }
 }
 async function persist() {
@@ -174,6 +180,7 @@ function grade(cardId, quality) {
 }
 function removeCard(id) {
   cards = cards.filter(c => c.id !== id);
+  revealed = false;
   persist();
 }
 function render() {

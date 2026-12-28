@@ -1,6 +1,6 @@
 {
   "name": "quietsill",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "QuietSill 静窗专注工作台 — 本地 4K 沉浸自习室、模块化可插拔与 AI Agent 插件工坊的开源桌面工作台",
   "main": "dist-electron/main.cjs",
   "author": "QuietSill",

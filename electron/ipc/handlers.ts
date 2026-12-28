@@ -29,6 +29,12 @@ import type { WorkbenchDatabase } from '../db/database';
 import { PluginManager } from '../plugins/pluginManager';
 import { dndManager } from '../services/dndManager';
 import { zoteroReader } from '../services/zoteroReader';
+import {
+  parseFreeMindXml,
+  parseJsonToMindMapTree,
+  parseMarkdownToMindMapTree,
+  parseXMindBufferToMindMap,
+} from '../utils/mindmapImporter';
 import { createWorkspaceBackupZip, getWorkspacePaths } from '../workspace';
 
 function uid(prefix: string): string {
@@ -323,7 +329,7 @@ export function registerIpcHandlers(
 
   // ---- SYSTEM ----
   ipcMain.handle('system:getInfo', () => ({
-    version: '1.0.0',
+    version: '1.0.1',
     platform: process.platform,
     dataDir: paths.root,
   }));
@@ -644,6 +650,51 @@ export function registerIpcHandlers(
     return `quietsill-media://assets/${encodeURIComponent(filename)}`;
   });
 
+  ipcMain.handle('notes:importFiles', async (): Promise<NoteDoc[]> => {
+    const win = opts.getMainWindow();
+    const res = await dialog.showOpenDialog(win ?? undefined!, {
+      title: '从外部导入双链笔记（支持多选 .md / .markdown / .txt）',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Markdown / 文本笔记', extensions: ['md', 'markdown', 'txt'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return [];
+
+    const imported: NoteDoc[] = [];
+    const now = new Date().toISOString();
+
+    for (const srcPath of res.filePaths) {
+      const ext = path.extname(srcPath);
+      const baseName = path.basename(srcPath, ext).trim() || '导入笔记';
+      const parsed = parseNoteFile(srcPath);
+      const id = uid('note');
+      const content = parsed ? parsed.content : fs.readFileSync(srcPath, 'utf-8');
+      const title = parsed && parsed.title && parsed.title !== path.basename(srcPath, '.md')
+        ? parsed.title
+        : baseName;
+      const folder = parsed && parsed.folder && parsed.folder !== '默认笔记本'
+        ? parsed.folder
+        : '外部导入';
+      const tags = parsed?.tags?.length ? parsed.tags : ['导入'];
+
+      const doc: NoteDoc = {
+        id,
+        title,
+        folder,
+        tags,
+        pinned: false,
+        excerpt: content.replace(/^#+\s+/gm, '').replace(/\s+/g, ' ').trim().slice(0, 120),
+        links: extractWikiLinks(content),
+        createdAt: now,
+        updatedAt: now,
+        content,
+      };
+      fs.writeFileSync(path.join(paths.notesDir, `${id}.md`), serializeNoteFile(doc), 'utf-8');
+      imported.push(doc);
+    }
+
+    return imported;
+  });
+
   // ---- DIAGRAMS ----
   ipcMain.handle('diagrams:listMindMaps', (): MindMapDoc[] => {
     if (!fs.existsSync(paths.mindmapsDir)) return [];
@@ -685,6 +736,66 @@ export function registerIpcHandlers(
   ipcMain.handle('diagrams:removeMindMap', (_e, id: string) => {
     const fp = path.join(paths.mindmapsDir, `${id}.mindmap.json`);
     if (fs.existsSync(fp)) fs.unlinkSync(fp);
+  });
+
+  ipcMain.handle('diagrams:importMindMaps', async (): Promise<MindMapDoc[]> => {
+    const win = opts.getMainWindow();
+    const res = await dialog.showOpenDialog(win ?? undefined!, {
+      title: '从外部导入思维导图（支持 .xmind / .md / .mm / .json / .txt）',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: '思维导图文件', extensions: ['xmind', 'md', 'markdown', 'mm', 'json', 'txt'] },
+      ],
+    });
+    if (res.canceled || res.filePaths.length === 0) return [];
+
+    const imported: MindMapDoc[] = [];
+    const now = new Date().toISOString();
+
+    for (const srcPath of res.filePaths) {
+      const ext = path.extname(srcPath).toLowerCase();
+      const baseName = path.basename(srcPath, ext).replace(/\.mindmap$/i, '').trim() || '导入思维导图';
+      let title = baseName;
+      let root: MindMapDoc['root'];
+
+      if (ext === '.xmind') {
+        const buf = fs.readFileSync(srcPath);
+        const parsed = await parseXMindBufferToMindMap(buf, baseName);
+        title = parsed.title;
+        root = parsed.root;
+      } else if (ext === '.json') {
+        const raw = fs.readFileSync(srcPath, 'utf-8');
+        const parsed = parseJsonToMindMapTree(raw, baseName);
+        title = parsed.title;
+        root = parsed.root;
+      } else if (ext === '.mm') {
+        const raw = fs.readFileSync(srcPath, 'utf-8');
+        const parsed = parseFreeMindXml(raw, baseName);
+        title = parsed.title;
+        root = parsed.root;
+      } else {
+        const raw = fs.readFileSync(srcPath, 'utf-8');
+        root = parseMarkdownToMindMapTree(raw, baseName);
+        title = root.text || baseName;
+      }
+
+      const id = uid('mm');
+      const saved: MindMapDoc = {
+        id,
+        title,
+        root,
+        createdAt: now,
+        updatedAt: now,
+      };
+      fs.writeFileSync(
+        path.join(paths.mindmapsDir, `${id}.mindmap.json`),
+        JSON.stringify(saved, null, 2),
+        'utf-8'
+      );
+      imported.push(saved);
+    }
+
+    return imported;
   });
 
   ipcMain.handle('diagrams:listFlowcharts', (): FlowchartDoc[] => {

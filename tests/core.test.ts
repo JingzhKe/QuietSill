@@ -8,9 +8,16 @@ import {
   mindMapToMarkdown,
 } from '../src/modules/mindmap/markdownBridge';
 import { extractOutline, extractWikiLinks } from '../src/modules/notes/markdownCodec';
+import JSZip from 'jszip';
 import { WorkbenchDatabase } from '../electron/db/database';
 import { BUILTIN_PLUGINS } from '../electron/plugins/builtinExamples';
 import { formatApa7, formatGbt7714 } from '../electron/services/zoteroReader';
+import {
+  parseFreeMindXml,
+  parseJsonToMindMapTree,
+  parseMarkdownToMindMapTree,
+  parseXMindBufferToMindMap,
+} from '../electron/utils/mindmapImporter';
 
 describe('QuietSill Core Modules', () => {
   it('converts mind map to markdown and back cleanly', () => {
@@ -113,6 +120,7 @@ describe('QuietSill Core Modules', () => {
     expect(BUILTIN_PLUGINS).toHaveLength(4);
     for (const p of BUILTIN_PLUGINS) {
       expect(p.html).not.toContain('rgba(var(--');
+      expect(p.html).not.toContain('saved.length > 0');
       const scriptMatch = p.html.match(/<script>([\s\S]*?)<\/script>/);
       expect(scriptMatch).toBeTruthy();
       // Validate JS parses cleanly with zero syntax errors
@@ -126,5 +134,32 @@ describe('QuietSill Core Modules', () => {
     const apa = formatApa7(['Bourdieu, P.'], '1986', 'The forms of capital', 'Handbook of Theory', '', '', '241-258', '10.1000/xyz');
     expect(apa).toContain('Bourdieu, P. (1986). The forms of capital.');
     expect(apa).toContain('https://doi.org/10.1000/xyz');
+  });
+
+  it('imports external MindMaps from Markdown, JSON, FreeMind (.mm) and XMind (.xmind)', async () => {
+    const mdTree = parseMarkdownToMindMapTree('# 毕业论文\n## 文献综述\n- 教育社会学\n## 研究方法\n- 混合方法', '默认');
+    expect(mdTree.text).toBe('毕业论文');
+    expect(mdTree.children).toHaveLength(2);
+
+    const jsonRes = parseJsonToMindMapTree(JSON.stringify({ title: '测试图', root: { text: '中心', children: [{ text: '分支1', children: [] }] } }), '默认');
+    expect(jsonRes.title).toBe('测试图');
+    expect(jsonRes.root.children[0].text).toBe('分支1');
+
+    const mmRes = parseFreeMindXml('<map><node TEXT="课程框架"><node TEXT="第一章"/><node TEXT="第二章"><node TEXT="小节A"/></node></node></map>', '默认');
+    expect(mmRes.root.text).toBe('课程框架');
+    expect(mmRes.root.children[1].children[0].text).toBe('小节A');
+
+    const zip = new JSZip();
+    zip.file('content.json', JSON.stringify([{
+      title: 'XMind导入测试',
+      rootTopic: {
+        title: '核心主题',
+        children: { attached: [{ title: '子主题一' }, { title: '子主题二' }] },
+      },
+    }]));
+    const buf = await zip.generateAsync({ type: 'nodebuffer' });
+    const xmindRes = await parseXMindBufferToMindMap(buf, '默认');
+    expect(xmindRes.title).toBe('XMind导入测试');
+    expect(xmindRes.root.children).toHaveLength(2);
   });
 });

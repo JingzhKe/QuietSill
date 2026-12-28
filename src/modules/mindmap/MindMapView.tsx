@@ -6,6 +6,7 @@ import {
   Maximize2,
   Plus,
   Trash2,
+  Upload,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -169,6 +170,17 @@ export const MindMapView: React.FC = () => {
     pushToast('已创建新思维导图', 'success');
   };
 
+  const handleImportMindMaps = async () => {
+    try {
+      const imported = await getApi().diagrams.importMindMaps();
+      if (imported.length === 0) return;
+      await load(imported[0].id);
+      pushToast(`已导入 ${imported.length} 张外部思维导图`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '导入思维导图失败', 'error');
+    }
+  };
+
   const handleDeleteDoc = async (id: string) => {
     await getApi().diagrams.removeMindMap(id);
     setActiveDoc(null);
@@ -204,12 +216,21 @@ export const MindMapView: React.FC = () => {
       <aside className="flex w-[230px] shrink-0 flex-col border-r border-line bg-surface-elevated">
         <div className="flex items-center justify-between border-b border-line p-3">
           <span className="text-sm font-bold">思维导图 ({docs.length})</span>
-          <button
-            onClick={() => void handleCreateDoc()}
-            className="flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-xs font-semibold text-white"
-          >
-            <Plus className="h-3.5 w-3.5" /> 新建
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => void handleImportMindMaps()}
+              title="从外部导入 .xmind / .md / .mm / .json / .txt"
+              className="flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1.5 text-xs font-medium text-ink hover:border-accent"
+            >
+              <Upload className="h-3.5 w-3.5" /> 导入
+            </button>
+            <button
+              onClick={() => void handleCreateDoc()}
+              className="flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-xs font-semibold text-white"
+            >
+              <Plus className="h-3.5 w-3.5" /> 新建
+            </button>
+          </div>
         </div>
         <div className="flex-1 space-y-1 overflow-y-auto p-2">
           {docs.map((d) => (
