@@ -36,6 +36,7 @@ interface PomodoroState {
 }
 
 let intervalHandle: number | null = null;
+let lastTickAtMs: number | null = null;
 
 function phaseDurationSec(phase: TimerPhase): number {
   const p = useAppStore.getState().config?.pomodoro;
@@ -134,9 +135,10 @@ export const usePomodoroStore = create<PomodoroState>((set, get) => ({
     }
 
     if (intervalHandle !== null) window.clearInterval(intervalHandle);
+    lastTickAtMs = Date.now();
     intervalHandle = window.setInterval(() => {
       get().tick();
-    }, 1000);
+    }, 500);
     broadcastFloating(get());
   },
 
@@ -145,6 +147,7 @@ export const usePomodoroStore = create<PomodoroState>((set, get) => ({
       window.clearInterval(intervalHandle);
       intervalHandle = null;
     }
+    lastTickAtMs = null;
     set({ running: false });
     broadcastFloating(get());
   },
@@ -189,14 +192,23 @@ export const usePomodoroStore = create<PomodoroState>((set, get) => ({
     const s = get();
     if (!s.running) return;
 
+    const now = Date.now();
+    if (lastTickAtMs === null) {
+      lastTickAtMs = now;
+      return;
+    }
+    const deltaSec = Math.floor((now - lastTickAtMs) / 1000);
+    if (deltaSec <= 0) return;
+    lastTickAtMs += deltaSec * 1000;
+
     if (s.mode === 'stopwatch') {
-      set({ elapsedSeconds: s.elapsedSeconds + 1 });
+      set({ elapsedSeconds: s.elapsedSeconds + deltaSec });
       broadcastFloating(get());
       return;
     }
 
-    if (s.secondsLeft > 1) {
-      set({ secondsLeft: s.secondsLeft - 1 });
+    if (s.secondsLeft > deltaSec) {
+      set({ secondsLeft: s.secondsLeft - deltaSec });
       broadcastFloating(get());
       return;
     }

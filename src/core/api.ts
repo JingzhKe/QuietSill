@@ -243,6 +243,7 @@ function createBrowserFallbackApi(): QuietSillAPI {
         );
       },
       saveImage: async (dataUrl) => dataUrl,
+      importFiles: async () => [],
     },
     diagrams: {
       listMindMaps: async () => readLS<MindMapDoc[]>('mindmaps', []),
@@ -268,6 +269,7 @@ function createBrowserFallbackApi(): QuietSillAPI {
           readLS<MindMapDoc[]>('mindmaps', []).filter((m) => m.id !== id)
         );
       },
+      importMindMaps: async () => [],
       listFlowcharts: async () => readLS<FlowchartDoc[]>('flowcharts', []),
       saveFlowchart: async (doc) => {
         const list = readLS<FlowchartDoc[]>('flowcharts', []);

@@ -14,6 +14,7 @@ import {
   Share2,
   SplitSquareVertical,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import 'katex/dist/katex.min.css';
 import { getApi } from '@/core/api';
@@ -73,6 +74,17 @@ export const NotesView: React.FC = () => {
     });
     await refreshList(doc.id);
     pushToast('已创建本地 Markdown 笔记', 'success');
+  };
+
+  const handleImportNotes = async () => {
+    try {
+      const imported = await getApi().notes.importFiles();
+      if (imported.length === 0) return;
+      await refreshList(imported[0].id);
+      pushToast(`已导入 ${imported.length} 篇外部笔记`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '导入笔记失败', 'error');
+    }
   };
 
   const handleDeleteNote = async (id: string) => {
@@ -184,13 +196,22 @@ export const NotesView: React.FC = () => {
       <aside className="flex w-[250px] shrink-0 flex-col border-r border-line bg-surface-elevated">
         <div className="flex items-center justify-between border-b border-line p-3">
           <span className="text-sm font-bold">知识笔记 ({metas.length})</span>
-          <button
-            onClick={() => void handleCreateNote()}
-            title="新建 Markdown 笔记"
-            className="flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-xs font-semibold text-white hover:brightness-110"
-          >
-            <FilePlus className="h-3.5 w-3.5" /> 新建
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => void handleImportNotes()}
+              title="从外部导入 .md / .markdown / .txt（支持多选）"
+              className="flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1.5 text-xs font-medium text-ink hover:border-accent"
+            >
+              <Upload className="h-3.5 w-3.5" /> 导入
+            </button>
+            <button
+              onClick={() => void handleCreateNote()}
+              title="新建 Markdown 笔记"
+              className="flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-xs font-semibold text-white hover:brightness-110"
+            >
+              <FilePlus className="h-3.5 w-3.5" /> 新建
+            </button>
+          </div>
         </div>
 
         <div className="p-2.5">

@@ -61,11 +61,13 @@ const api: QuietSillAPI = {
     save: (doc) => ipcRenderer.invoke('notes:save', doc),
     remove: (id) => ipcRenderer.invoke('notes:remove', id),
     saveImage: (dataUrl, ext) => ipcRenderer.invoke('notes:saveImage', dataUrl, ext),
+    importFiles: () => ipcRenderer.invoke('notes:importFiles'),
   },
   diagrams: {
     listMindMaps: () => ipcRenderer.invoke('diagrams:listMindMaps'),
     saveMindMap: (doc) => ipcRenderer.invoke('diagrams:saveMindMap', doc),
     removeMindMap: (id) => ipcRenderer.invoke('diagrams:removeMindMap', id),
+    importMindMaps: () => ipcRenderer.invoke('diagrams:importMindMaps'),
     listFlowcharts: () => ipcRenderer.invoke('diagrams:listFlowcharts'),
     saveFlowchart: (doc) => ipcRenderer.invoke('diagrams:saveFlowchart', doc),
     removeFlowchart: (id) => ipcRenderer.invoke('diagrams:removeFlowchart', id),

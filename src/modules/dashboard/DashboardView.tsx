@@ -122,10 +122,18 @@ export const DashboardView: React.FC = () => {
     pushToast('已添加重要节点倒数日', 'success');
   };
 
+  const setMilestoneProgress = async (msId: string, nextVal: number, persist = true) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(nextVal)));
+    setMilestones((prev) =>
+      prev.map((m) => (m.id === msId ? { ...m, progress: clamped } : m))
+    );
+    if (persist) {
+      await getApi().milestones.update(msId, { progress: clamped });
+    }
+  };
+
   const stepMilestoneProgress = async (ms: MilestoneItem, delta: number) => {
-    const next = Math.max(0, Math.min(100, ms.progress + delta));
-    await getApi().milestones.update(ms.id, { progress: next });
-    await loadAll();
+    await setMilestoneProgress(ms.id, ms.progress + delta, true);
   };
 
   const handleAddMemo = async (e: React.FormEvent) => {
@@ -327,29 +335,90 @@ export const DashboardView: React.FC = () => {
                     </div>
 
                     <div className="mt-3">
-                      <div className="mb-1 flex items-center justify-between text-[11px] text-ink-muted">
-                        <span>阶段进度</span>
-                        <span className="font-mono font-semibold text-ink">{ms.progress}%</span>
+                      <div className="mb-1.5 flex items-center justify-between text-[11px] text-ink-muted">
+                        <span>阶段进度（拖动或输入）</span>
+                        <label className="inline-flex items-center gap-0.5 font-mono font-semibold text-ink">
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={ms.progress}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === '') return;
+                              void setMilestoneProgress(ms.id, Number(raw), false);
+                            }}
+                            onBlur={(e) =>
+                              void setMilestoneProgress(ms.id, Number(e.target.value) || 0, true)
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                (e.target as HTMLInputElement).blur();
+                              }
+                            }}
+                            className="w-11 rounded border border-line/80 bg-surface-elevated px-1.5 py-0.5 text-right font-mono text-[11px] text-ink outline-none focus:border-accent"
+                          />
+                          <span>%</span>
+                        </label>
                       </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-surface-muted">
-                        <div
-                          className="h-full rounded-full transition-all"
-                          style={{ width: `${ms.progress}%`, backgroundColor: ms.color }}
-                        />
-                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={ms.progress}
+                        onChange={(e) =>
+                          void setMilestoneProgress(ms.id, Number(e.target.value), false)
+                        }
+                        onMouseUp={(e) =>
+                          void setMilestoneProgress(
+                            ms.id,
+                            Number((e.target as HTMLInputElement).value),
+                            true
+                          )
+                        }
+                        onTouchEnd={(e) =>
+                          void setMilestoneProgress(
+                            ms.id,
+                            Number((e.target as HTMLInputElement).value),
+                            true
+                          )
+                        }
+                        onKeyUp={(e) =>
+                          void setMilestoneProgress(
+                            ms.id,
+                            Number((e.target as HTMLInputElement).value),
+                            true
+                          )
+                        }
+                        style={{ accentColor: ms.color }}
+                        className="h-2 w-full cursor-pointer rounded-full bg-surface-muted"
+                      />
                     </div>
 
                     <div className="mt-2.5 flex items-center justify-between text-[11px]">
-                      <div className="flex gap-1">
+                      <div className="flex flex-wrap gap-1">
                         <button
                           onClick={() => void stepMilestoneProgress(ms, -10)}
-                          className="rounded border border-line px-2 py-0.5 hover:border-accent"
+                          className="rounded border border-line px-1.5 py-0.5 hover:border-accent"
                         >
                           -10%
                         </button>
                         <button
+                          onClick={() => void stepMilestoneProgress(ms, -5)}
+                          className="rounded border border-line px-1.5 py-0.5 hover:border-accent"
+                        >
+                          -5%
+                        </button>
+                        <button
+                          onClick={() => void stepMilestoneProgress(ms, 5)}
+                          className="rounded border border-line px-1.5 py-0.5 hover:border-accent"
+                        >
+                          +5%
+                        </button>
+                        <button
                           onClick={() => void stepMilestoneProgress(ms, 10)}
-                          className="rounded border border-line px-2 py-0.5 hover:border-accent"
+                          className="rounded border border-line px-1.5 py-0.5 hover:border-accent"
                         >
                           +10%
                         </button>
