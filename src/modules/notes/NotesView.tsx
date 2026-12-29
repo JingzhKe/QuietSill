@@ -657,6 +657,13 @@ export const NotesView: React.FC = () => {
                 >
                   <PanelLeft className="h-4 w-4" />
                 </button>
+                <button
+                  onClick={() => void handleCreateNote()}
+                  title="快速新建一篇 Markdown 笔记"
+                  className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-accent px-2 py-1 text-xs font-semibold text-white hover:brightness-110"
+                >
+                  <FilePlus className="h-3.5 w-3.5" /> 新建
+                </button>
                 <input
                   value={activeNote.title}
                   onChange={(e) => {
@@ -1072,16 +1079,30 @@ export const NotesView: React.FC = () => {
           </div>
         </div>
       ) : (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-ink-muted">
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-ink-muted">
           <p>选择笔记或新建一篇 Markdown 文档</p>
-          {!showListDrawer && (
+          <div className="flex flex-wrap items-center justify-center gap-2">
             <button
-              onClick={() => setShowListDrawer(true)}
-              className="rounded-xl border border-line bg-surface-elevated px-3 py-1.5 text-xs font-medium text-ink hover:border-accent"
+              onClick={() => void handleCreateNote()}
+              className="flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-110"
             >
-              展开笔记列表
+              <FilePlus className="h-3.5 w-3.5" /> 新建笔记
             </button>
-          )}
+            <button
+              onClick={() => void handleImportNotes()}
+              className="flex items-center gap-1.5 rounded-xl border border-line bg-surface-elevated px-3.5 py-2 text-xs font-medium text-ink hover:border-accent"
+            >
+              <Upload className="h-3.5 w-3.5" /> 导入外部笔记
+            </button>
+            {!showListDrawer && metas.length > 0 && (
+              <button
+                onClick={() => setShowListDrawer(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-line bg-surface-elevated px-3.5 py-2 text-xs font-medium text-ink hover:border-accent"
+              >
+                <PanelLeft className="h-3.5 w-3.5" /> 展开笔记列表 ({metas.length})
+              </button>
+            )}
+          </div>
         </div>
       )}
 

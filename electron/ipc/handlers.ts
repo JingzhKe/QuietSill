@@ -426,7 +426,7 @@ export function registerIpcHandlers(
       const v = app.getVersion();
       if (v && v !== '0.0.0') return v;
     } catch {}
-    return '1.0.4';
+    return '1.0.5';
   };
 
   ipcMain.handle('system:getInfo', () => ({

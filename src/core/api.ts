@@ -100,8 +100,8 @@ function createBrowserFallbackApi(): QuietSillAPI {
       setQuickCaptureShortcut: async (accelerator) => ({ ok: true, activeShortcut: accelerator }),
       notify: async () => false,
       checkForUpdates: async () => ({
-        currentVersion: '1.0.4',
-        latestVersion: '1.0.4',
+        currentVersion: '1.0.5',
+        latestVersion: '1.0.5',
         hasUpdate: false,
         releaseName: '',
         releaseUrl: 'https://github.com/JingzhKe/QuietSill/releases',

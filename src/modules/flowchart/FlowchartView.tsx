@@ -353,6 +353,7 @@ export const FlowchartView: React.FC = () => {
                 setNodes(d.nodes as Node[]);
                 setEdges(d.edges as Edge[]);
                 setSelectedNodeId(null);
+                if (isSplitMode) setShowListDrawer(false);
               }}
               className={`group flex cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-xs transition ${
                 activeDoc?.id === d.id
@@ -439,10 +440,17 @@ export const FlowchartView: React.FC = () => {
               >
                 <PanelLeft className="h-4 w-4" />
               </button>
+              <button
+                onClick={() => void handleCreateDoc()}
+                title="新建一张空白流程图"
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-accent px-2 py-1 text-xs font-semibold text-white hover:brightness-110"
+              >
+                <Plus className="h-3.5 w-3.5" /> 新建
+              </button>
               <input
                 value={activeDoc.title}
                 onChange={(e) => setActiveDoc({ ...activeDoc, title: e.target.value })}
-                className="min-w-[120px] bg-transparent text-sm font-bold outline-none"
+                className="min-w-[110px] flex-1 bg-transparent text-sm font-bold outline-none"
               />
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -522,7 +530,7 @@ export const FlowchartView: React.FC = () => {
             </div>
           </div>
 
-          <div ref={flowWrapperRef} className="flex-1 bg-surface">
+          <div ref={flowWrapperRef} className="relative flex-1 bg-surface">
             <ReactFlow
               nodes={nodes}
               edges={edges}
@@ -538,11 +546,80 @@ export const FlowchartView: React.FC = () => {
               <Controls />
               <MiniMap />
             </ReactFlow>
+
+            {/* Floating node inspector when left sidebar is collapsed (e.g. split-pane mode) */}
+            {selectedNode && !showListDrawer && (
+              <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface-elevated/95 px-3 py-2 text-xs shadow-xl backdrop-blur">
+                <input
+                  value={(selectedNode.data as FlowNodeData).label ?? ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setNodes((nds) =>
+                      nds.map((n) =>
+                        n.id === selectedNode.id ? { ...n, data: { ...n.data, label: val } } : n
+                      )
+                    );
+                  }}
+                  placeholder="节点名称"
+                  className="w-36 rounded-lg border border-line bg-surface px-2 py-1 text-xs outline-none focus:border-accent"
+                />
+                <div className="flex items-center gap-1">
+                  {['#0284c7', '#10b981', '#8b5cf6', '#f59e0b', '#f43f5e'].map((c) => (
+                    <button
+                      key={c}
+                      onClick={() =>
+                        setNodes((nds) =>
+                          nds.map((n) =>
+                            n.id === selectedNode.id ? { ...n, data: { ...n.data, color: c } } : n
+                          )
+                        )
+                      }
+                      style={{ backgroundColor: c }}
+                      className="h-4 w-4 rounded-full border border-white/60 shadow-sm"
+                    />
+                  ))}
+                </div>
+                <button
+                  onClick={() => {
+                    setNodes((nds) => nds.filter((n) => n.id !== selectedNode.id));
+                    setEdges((eds) =>
+                      eds.filter((e) => e.source !== selectedNode.id && e.target !== selectedNode.id)
+                    );
+                    setSelectedNodeId(null);
+                  }}
+                  className="rounded-lg bg-rose-500/15 px-2 py-1 text-[11px] font-medium text-rose-500 hover:bg-rose-500 hover:text-white"
+                >
+                  删除节点
+                </button>
+              </div>
+            )}
           </div>
         </div>
       ) : (
-        <div className="flex flex-1 items-center justify-center text-sm text-ink-muted">
-          请选择或新建一张流程图
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+          <p className="text-sm font-medium text-ink-muted">当前未打开流程图，可直接新建或从外部导入</p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              onClick={() => void handleCreateDoc()}
+              className="flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white shadow-sm hover:brightness-110"
+            >
+              <Plus className="h-4 w-4" /> 新建流程图
+            </button>
+            <button
+              onClick={() => void handleImportFiles()}
+              className="flex items-center gap-1.5 rounded-xl border border-line bg-surface-elevated px-3.5 py-2 text-xs font-medium text-ink hover:border-accent"
+            >
+              <Upload className="h-3.5 w-3.5" /> 导入 (.json / Mermaid)
+            </button>
+            {!showListDrawer && docs.length > 0 && (
+              <button
+                onClick={() => setShowListDrawer(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-line bg-surface-elevated px-3.5 py-2 text-xs font-medium text-ink hover:border-accent"
+              >
+                <PanelLeft className="h-3.5 w-3.5" /> 展开已有列表 ({docs.length})
+              </button>
+            )}
+          </div>
         </div>
       )}
 
