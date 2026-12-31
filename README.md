@@ -1,6 +1,25 @@
 # QuietSill · 静窗专注工作台
 
+[![Latest Release](https://img.shields.io/github/v/release/JingzhKe/QuietSill?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=0ea5e9)](https://github.com/JingzhKe/QuietSill/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/JingzhKe/QuietSill/total?label=%E7%B4%AF%E8%AE%A1%E4%B8%8B%E8%BD%BD&color=10b981)](https://github.com/JingzhKe/QuietSill/releases)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-2563eb)](https://github.com/JingzhKe/QuietSill/releases/latest)
+[![License](https://img.shields.io/badge/License-MIT-slate)](LICENSE)
+
 一款 **100% 本地离线、全模块可插拔、支持 AI 60 秒零编译造插件** 的 Electron 桌面沉浸自习室与知识工作台。
+
+## 📥 下载安装（Windows）
+
+前往 **[GitHub Releases 最新版页面](https://github.com/JingzhKe/QuietSill/releases/latest)** 获取最新版本，或直接点击下方链接下载 **v1.0.6**：
+
+| 版本形态 | 适用场景 | 直接下载（v1.0.6） |
+| :--- | :--- | :--- |
+| **绿色免安装便携版**（推荐） | 解压/双击即用，数据默认随程序存放在同目录 `QuietSillData/`，方便 U 盘携带或迁移 | [下载 QuietSill-1.0.6-portable.exe](https://github.com/JingzhKe/QuietSill/releases/download/v1.0.6/QuietSill-1.0.6-portable.exe) |
+| **标准安装版（Setup）** | 一键安装并自动创建桌面与开始菜单快捷方式，数据默认存于系统用户目录 | [下载 QuietSill.Setup.1.0.6.exe](https://github.com/JingzhKe/QuietSill/releases/download/v1.0.6/QuietSill.Setup.1.0.6.exe) |
+| **历史版本归档** | 查看所有版本的更新日志与校验文件 | [查看全部 Releases](https://github.com/JingzhKe/QuietSill/releases) |
+
+> **运行提示**：
+> - 开源个人项目未购买商业代码签名，Windows 首次启动若弹出 **Windows Defender SmartScreen** 提示，点击「**更多信息**」→「**仍要运行**」即可。
+> - 后续版本可直接在软件内 **「设置与备份 → 检查 GitHub 新版本」** 查看更新日志并下载；如需多设备同步，可在设置中将数据目录指向本机 OneDrive / 坚果云同步文件夹。
 
 ## 核心特性
 
