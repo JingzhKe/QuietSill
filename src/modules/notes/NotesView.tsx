@@ -32,14 +32,18 @@ import {
 import 'katex/dist/katex.min.css';
 import { TrashModal } from '@/components/common/TrashModal';
 import { getApi } from '@/core/api';
+import { resolveIsDark } from '@/core/themes';
 import { markdownToMindMap } from '@/modules/mindmap/markdownBridge';
 import { useAppStore } from '@/store/useAppStore';
 import type { NoteDoc, NoteMeta } from '@/types/workbench';
 import {
   countWordsAndReadingMinutes,
+  decodeUtf8Base64,
+  detectWikiLinkTrigger,
   extractOutline,
   extractWikiLinks,
   markdownToHtml,
+  type WikiLinkTrigger,
 } from './markdownCodec';
 import { extractFlashcardsFromMarkdown, type ExtractedFlashcard } from './noteConverters';
 import { NoteGraphView } from './NoteGraphView';
@@ -50,7 +54,9 @@ export const NotesView: React.FC = () => {
   const focusEntityId = useAppStore((s) => s.focusEntityId);
   const pushToast = useAppStore((s) => s.pushToast);
   const setActiveView = useAppStore((s) => s.setActiveView);
+  const colorMode = useAppStore((s) => s.config?.colorMode ?? 'light');
   const isSplitMode = useAppStore((s) => Boolean(s.splitView));
+  const isDark = resolveIsDark(colorMode);
 
   const [metas, setMetas] = useState<NoteMeta[]>([]);
   const [activeNote, setActiveNote] = useState<NoteDoc | null>(null);
@@ -88,7 +94,10 @@ export const NotesView: React.FC = () => {
   >([]);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [wikiTrigger, setWikiTrigger] = useState<WikiLinkTrigger | null>(null);
+  const [wikiIdx, setWikiIdx] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const previewRef = useRef<HTMLDivElement | null>(null);
   const saveTimer = useRef<number | null>(null);
 
   const refreshList = async (selectId?: string) => {
@@ -168,10 +177,14 @@ export const NotesView: React.FC = () => {
     if (!activeNote) return;
     setExportMenuOpen(false);
     try {
+      const exportHtml =
+        previewRef.current && previewRef.current.innerHTML.trim().length > 0
+          ? previewRef.current.innerHTML
+          : renderedHtml;
       const res = await getApi().notes.exportFile({
         title: activeNote.title,
         content: activeNote.content,
-        html: renderedHtml,
+        html: exportHtml,
         format,
       });
       if (!res.canceled && res.filePath) {
@@ -448,13 +461,121 @@ export const NotesView: React.FC = () => {
     return markdownToHtml(activeNote.content);
   }, [activeNote?.content]);
 
+  // Lazy-render all offline ```mermaid blocks inside Preview container
+  useEffect(() => {
+    const container = previewRef.current;
+    if (!container) return;
+    const hosts = Array.from(container.querySelectorAll<HTMLElement>('.qs-mermaid-host'));
+    if (hosts.length === 0) return;
+
+    let cancelled = false;
+    void import('mermaid')
+      .then(async (mod) => {
+        if (cancelled) return;
+        const mermaid = mod.default;
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: 'loose',
+          theme: isDark ? 'dark' : 'default',
+          fontFamily: '"Segoe UI Variable", "PingFang SC", "Microsoft YaHei UI", sans-serif',
+        });
+
+        for (let i = 0; i < hosts.length; i++) {
+          if (cancelled) return;
+          const host = hosts[i];
+          const b64 = host.getAttribute('data-mermaid-b64');
+          if (!b64) continue;
+          const code = decodeUtf8Base64(b64);
+          try {
+            const renderId = `qs_mmd_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`;
+            const { svg } = await mermaid.render(renderId, code);
+            if (!cancelled) {
+              host.innerHTML = svg;
+            }
+          } catch (err) {
+            if (!cancelled) {
+              const msg = err instanceof Error ? err.message : 'Mermaid 语法有误';
+              host.innerHTML = `<div class="w-full text-left"><div class="mb-1 text-xs font-semibold text-rose-500">Mermaid 渲染提示：${msg
+                .replace(/</g, '&lt;')
+                .slice(0, 140)}</div><pre class="m-0 overflow-x-auto text-xs">${code.replace(
+                /</g,
+                '&lt;'
+              )}</pre></div>`;
+            }
+          }
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [renderedHtml, isDark, editorMode]);
+
+  // [[ Wiki-Link live autocomplete candidates
+  const wikiCandidates = useMemo(() => {
+    if (!wikiTrigger) return [];
+    const q = wikiTrigger.query.trim().toLowerCase();
+    const matched = metas
+      .filter((m) => m.id !== activeNote?.id)
+      .filter((m) => !q || m.title.toLowerCase().includes(q) || m.folder.toLowerCase().includes(q))
+      .slice(0, 8)
+      .map((m) => ({
+        title: m.title,
+        subtitle: m.folder,
+        isNew: false,
+      }));
+    const exactMatch = metas.some((m) => m.title.toLowerCase() === q);
+    if (q.length > 0 && !exactMatch) {
+      matched.push({
+        title: wikiTrigger.query.trim(),
+        subtitle: '回车新建双向链接',
+        isNew: true,
+      });
+    }
+    return matched;
+  }, [wikiTrigger, metas, activeNote?.id]);
+
+  const applyWikiCompletion = (title: string) => {
+    if (!activeNote || !wikiTrigger) return;
+    const before = activeNote.content.slice(0, wikiTrigger.startIdx);
+    const after = activeNote.content.slice(wikiTrigger.cursorPos);
+    // Avoid duplicating closing `]]` if already present immediately after cursor
+    const trimmedAfter = after.startsWith(']]') ? after.slice(2) : after;
+    const insertion = `[[${title}]]`;
+    const nextContent = `${before}${insertion}${trimmedAfter}`;
+    const next = { ...activeNote, content: nextContent };
+    setActiveNote(next);
+    triggerAutoSave(next);
+    setWikiTrigger(null);
+    setWikiIdx(0);
+    const nextPos = before.length + insertion.length;
+    window.setTimeout(() => {
+      const ta = textareaRef.current;
+      if (ta) {
+        ta.focus();
+        ta.setSelectionRange(nextPos, nextPos);
+      }
+    }, 15);
+  };
+
+  const syncWikiTriggerFromTextarea = (content: string, cursorPos: number) => {
+    const trig = detectWikiLinkTrigger(content, cursorPos);
+    setWikiTrigger(trig);
+    setWikiIdx(0);
+  };
+
   const slashCommands = [
     { label: '二级标题', snippet: '\n## 章节标题\n' },
     { label: '待办复选框', snippet: '\n- [ ] 待办事项\n' },
     { label: 'LaTeX 公式块', snippet: '\n$$\nY = \\beta_0 + \\beta_1 X + \\varepsilon\n$$\n' },
+    {
+      label: 'Mermaid 流程图',
+      snippet: '\n```mermaid\nflowchart TD\n  A(["提出问题"]) --> B["文献检索"]\n  B --> C{"数据充分？"}\n  C -->|"是"| D["实证分析"]\n```\n',
+    },
     { label: '代码块', snippet: '\n```typescript\n// code here\n```\n' },
     { label: '三线表 / Markdown 表格', snippet: '\n| 变量 | 均值 | 标准差 |\n| --- | :---: | :---: |\n| X | 3.45 | 0.82 |\n' },
-    { label: '插入双向链接', snippet: '[[笔记标题]]' },
+    { label: '插入双向链接', snippet: '[[' },
   ];
 
   return (
@@ -1044,24 +1165,113 @@ export const NotesView: React.FC = () => {
             ) : (
               <>
                 {(editorMode === 'edit' || editorMode === 'split') && (
-                  <textarea
-                    ref={textareaRef}
-                    value={activeNote.content}
-                    onPaste={(e) => void handlePasteImage(e)}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val.endsWith('\n/')) setSlashOpen(true);
-                      const next = { ...activeNote, content: val };
-                      setActiveNote(next);
-                      triggerAutoSave(next);
-                    }}
-                    placeholder="使用标准 Markdown 写作，支持 [[双链]]、$LaTeX$ 公式与直接粘贴本地图片..."
-                    className="h-full flex-1 resize-none border-r border-line bg-surface p-6 font-mono text-sm leading-relaxed text-ink outline-none"
-                  />
+                  <div className="relative flex h-full flex-1 flex-col overflow-hidden border-r border-line">
+                    <textarea
+                      ref={textareaRef}
+                      value={activeNote.content}
+                      onPaste={(e) => void handlePasteImage(e)}
+                      onClick={(e) =>
+                        syncWikiTriggerFromTextarea(
+                          activeNote.content,
+                          e.currentTarget.selectionStart
+                        )
+                      }
+                      onKeyUp={(e) => {
+                        if (['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
+                          return;
+                        }
+                        syncWikiTriggerFromTextarea(
+                          e.currentTarget.value,
+                          e.currentTarget.selectionStart
+                        );
+                      }}
+                      onKeyDown={(e) => {
+                        if (!wikiTrigger || wikiCandidates.length === 0) return;
+                        if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          setWikiIdx((i) => (i + 1) % wikiCandidates.length);
+                        } else if (e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          setWikiIdx(
+                            (i) => (i - 1 + wikiCandidates.length) % wikiCandidates.length
+                          );
+                        } else if (e.key === 'Enter' || e.key === 'Tab') {
+                          e.preventDefault();
+                          const chosen = wikiCandidates[Math.min(wikiIdx, wikiCandidates.length - 1)];
+                          if (chosen) applyWikiCompletion(chosen.title);
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setWikiTrigger(null);
+                        }
+                      }}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const pos = e.target.selectionStart;
+                        if (val.endsWith('\n/')) setSlashOpen(true);
+                        const next = { ...activeNote, content: val };
+                        setActiveNote(next);
+                        triggerAutoSave(next);
+                        syncWikiTriggerFromTextarea(val, pos);
+                      }}
+                      placeholder="使用标准 Markdown 写作，输入 [[ 自动联想双链、```mermaid 直接渲染流程图、支持 $LaTeX$ 与图片粘贴..."
+                      className="h-full w-full flex-1 resize-none bg-surface p-6 font-mono text-sm leading-relaxed text-ink outline-none"
+                    />
+
+                    {/* [[ Wiki-Link Autocomplete Popover */}
+                    {wikiTrigger && wikiCandidates.length > 0 && (
+                      <div className="absolute bottom-4 left-4 right-4 z-30 max-w-md overflow-hidden rounded-xl border border-accent/50 bg-surface-elevated/95 shadow-2xl backdrop-blur">
+                        <div className="flex items-center justify-between border-b border-line px-3 py-1.5 text-[11px] text-ink-muted">
+                          <span className="flex items-center gap-1 font-semibold text-accent">
+                            <Link2 className="h-3 w-3" /> 双向链接联想
+                            {wikiTrigger.query ? `：“${wikiTrigger.query}”` : ''}
+                          </span>
+                          <span>↑↓ 选择 · Enter/Tab 插入 · Esc 关闭</span>
+                        </div>
+                        <div className="max-h-52 overflow-y-auto p-1">
+                          {wikiCandidates.map((cand, i) => (
+                            <button
+                              key={`${cand.title}-${cand.isNew}`}
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                applyWikiCompletion(cand.title);
+                              }}
+                              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+                                i === wikiIdx
+                                  ? 'bg-accent text-white font-semibold'
+                                  : 'hover:bg-surface-muted text-ink'
+                              }`}
+                            >
+                              <span className="truncate">
+                                {cand.isNew ? `+ 新建 [[${cand.title}]]` : cand.title}
+                              </span>
+                              <span
+                                className={`shrink-0 text-[10px] ${
+                                  i === wikiIdx ? 'text-white/80' : 'text-ink-muted'
+                                }`}
+                              >
+                                {cand.subtitle}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 {(editorMode === 'preview' || editorMode === 'split') && (
                   <div
+                    ref={previewRef}
+                    onClick={(e) => {
+                      const target = (e.target as HTMLElement | null)?.closest<HTMLElement>(
+                        '[data-wikilink]'
+                      );
+                      if (target) {
+                        e.preventDefault();
+                        const title = target.getAttribute('data-wikilink');
+                        if (title) void openLinkedNoteByTitle(title);
+                      }
+                    }}
                     className="prose prose-slate dark:prose-invert max-w-none flex-1 overflow-y-auto p-6 text-sm"
                     dangerouslySetInnerHTML={{ __html: renderedHtml }}
                   />

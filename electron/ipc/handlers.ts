@@ -54,9 +54,14 @@ import { computeNextDueDate } from '../utils/recurrence';
 import {
   createAutoSnapshot,
   createWorkspaceBackupZip,
+  getDefaultWorkspaceRoot,
+  getWorkspaceDirStatus,
   getWorkspacePaths,
+  hasExistingQuietSillData,
   listAutoSnapshots,
+  migrateWorkspaceData,
   restoreWorkspaceFromZip,
+  writeCustomWorkspaceRoot,
 } from '../workspace';
 
 function uid(prefix: string): string {
@@ -172,7 +177,12 @@ export function registerIpcHandlers(
     notify: (title: string, body: string) => boolean;
   }
 ): void {
-  const paths = getWorkspacePaths();
+  // Dynamic proxy so switching workspace directory at runtime immediately takes effect everywhere
+  const paths = new Proxy({} as ReturnType<typeof getWorkspacePaths>, {
+    get(_target, prop: keyof ReturnType<typeof getWorkspacePaths>) {
+      return getWorkspacePaths()[prop];
+    },
+  });
 
   // Seed default snippets if table is empty (works for both new & existing users)
   const snippetCount = db.get<{ c: number }>('SELECT COUNT(*) as c FROM snippets');
@@ -220,12 +230,13 @@ export function registerIpcHandlers(
 
   // ---- HELPERS ----
   const TRASH_RETENTION_MS = 30 * 86400000;
-  const trashNotesIndexPath = path.join(paths.trashDir, 'notes-index.json');
+  const getTrashNotesIndexPath = () => path.join(paths.trashDir, 'notes-index.json');
 
   const readTrashNotesIndex = (): Record<string, TrashedNoteItem> => {
     try {
-      if (fs.existsSync(trashNotesIndexPath)) {
-        return JSON.parse(fs.readFileSync(trashNotesIndexPath, 'utf-8')) as Record<
+      const idxPath = getTrashNotesIndexPath();
+      if (fs.existsSync(idxPath)) {
+        return JSON.parse(fs.readFileSync(idxPath, 'utf-8')) as Record<
           string,
           TrashedNoteItem
         >;
@@ -236,7 +247,7 @@ export function registerIpcHandlers(
 
   const writeTrashNotesIndex = (idx: Record<string, TrashedNoteItem>) => {
     fs.mkdirSync(paths.trashDir, { recursive: true });
-    fs.writeFileSync(trashNotesIndexPath, JSON.stringify(idx, null, 2), 'utf-8');
+    fs.writeFileSync(getTrashNotesIndexPath(), JSON.stringify(idx, null, 2), 'utf-8');
   };
 
   const purgeExpiredTrash = () => {
@@ -426,19 +437,107 @@ export function registerIpcHandlers(
       const v = app.getVersion();
       if (v && v !== '0.0.0') return v;
     } catch {}
-    return '1.0.5';
+    return '1.0.6';
   };
 
-  ipcMain.handle('system:getInfo', () => ({
-    version: resolveAppVersion(),
-    platform: process.platform,
-    dataDir: paths.root,
-  }));
+  ipcMain.handle('system:getInfo', () => {
+    const ws = getWorkspaceDirStatus();
+    return {
+      version: resolveAppVersion(),
+      platform: process.platform,
+      dataDir: ws.dataDir,
+      defaultDataDir: ws.defaultDataDir,
+      isCustomDataDir: ws.isCustom,
+    };
+  });
   ipcMain.handle('system:getConfig', () => loadConfig());
   ipcMain.handle('system:updateConfig', (_e, patch: Partial<AppConfig>) => updateConfig(patch));
   ipcMain.handle('system:openDataDir', async () => {
     await shell.openPath(paths.root);
   });
+  ipcMain.handle('system:pickWorkspaceDir', async () => {
+    const win = opts.getMainWindow();
+    const res = await dialog.showOpenDialog(win ?? undefined!, {
+      title: '选择 QuietSill 本地数据 / 云盘同步目录（如 OneDrive、坚果云文件夹）',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (res.canceled || res.filePaths.length === 0) return { canceled: true };
+    const dirPath = res.filePaths[0];
+    return {
+      canceled: false,
+      dirPath,
+      hasExistingData: hasExistingQuietSillData(dirPath),
+    };
+  });
+  ipcMain.handle(
+    'system:switchWorkspaceDir',
+    async (
+      _e,
+      input: { targetDir: string; mode: 'migrate' | 'use-existing' }
+    ) => {
+      try {
+        const currentRoot = getWorkspacePaths().root;
+        const targetDir = path.resolve(input.targetDir);
+        db.flush();
+        let copiedFiles = 0;
+        if (input.mode === 'migrate') {
+          const res = await migrateWorkspaceData(currentRoot, targetDir);
+          copiedFiles = res.copiedFiles;
+        }
+        writeCustomWorkspaceRoot(targetDir);
+        const nextPaths = getWorkspacePaths();
+        await db.switchPath(nextPaths.dbFile);
+        reloadConfig();
+        pluginManager.ensureBuiltinPlugins();
+        return {
+          ok: true,
+          dataDir: nextPaths.root,
+          isCustom: true,
+          copiedFiles,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          dataDir: getWorkspacePaths().root,
+          isCustom: getWorkspaceDirStatus().isCustom,
+          error: err instanceof Error ? err.message : '切换数据目录失败',
+        };
+      }
+    }
+  );
+  ipcMain.handle(
+    'system:resetWorkspaceDir',
+    async (_e, mode: 'migrate' | 'use-existing') => {
+      try {
+        const currentRoot = getWorkspacePaths().root;
+        const defaultRoot = path.resolve(getDefaultWorkspaceRoot());
+        db.flush();
+        let copiedFiles = 0;
+        if (mode === 'migrate' && path.resolve(currentRoot).toLowerCase() !== defaultRoot.toLowerCase()) {
+          const res = await migrateWorkspaceData(currentRoot, defaultRoot);
+          copiedFiles = res.copiedFiles;
+        }
+        writeCustomWorkspaceRoot(null);
+        const nextPaths = getWorkspacePaths();
+        await db.switchPath(nextPaths.dbFile);
+        reloadConfig();
+        pluginManager.ensureBuiltinPlugins();
+        return {
+          ok: true,
+          dataDir: nextPaths.root,
+          isCustom: false,
+          copiedFiles,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          dataDir: getWorkspacePaths().root,
+          isCustom: getWorkspaceDirStatus().isCustom,
+          error: err instanceof Error ? err.message : '恢复默认目录失败',
+        };
+      }
+    }
+  );
   ipcMain.handle('system:exportBackupZip', async () => {
     const win = opts.getMainWindow();
     const res = await dialog.showSaveDialog(win ?? undefined!, {

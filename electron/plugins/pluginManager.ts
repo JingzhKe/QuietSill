@@ -13,13 +13,12 @@ interface PluginRegistryMeta {
 const VALID_ID = /^[a-z0-9][a-z0-9-_]{1,48}$/;
 
 export class PluginManager {
-  private registryFile: string;
-  private pluginsDir: string;
+  private get pluginsDir(): string {
+    return getWorkspacePaths().pluginsDir;
+  }
 
-  constructor() {
-    const paths = getWorkspacePaths();
-    this.pluginsDir = paths.pluginsDir;
-    this.registryFile = path.join(paths.workbenchDir, 'plugins-meta.json');
+  private get registryFile(): string {
+    return path.join(getWorkspacePaths().workbenchDir, 'plugins-meta.json');
   }
 
   private loadMeta(): PluginRegistryMeta {

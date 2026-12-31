@@ -25,17 +25,71 @@ export interface WorkspacePaths {
 
 let cachedPaths: WorkspacePaths | null = null;
 
+export function getDefaultWorkspaceRoot(): string {
+  if (process.env.PORTABLE_EXECUTABLE_DIR) {
+    return path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'QuietSillData');
+  }
+  return path.join(app.getPath('userData'), 'QuietSillData');
+}
+
+function getWorkspaceLocationFile(): string {
+  return path.join(app.getPath('userData'), 'workspace-location.json');
+}
+
+export function readCustomWorkspaceRoot(): string | null {
+  try {
+    const locFile = getWorkspaceLocationFile();
+    if (!fs.existsSync(locFile)) return null;
+    const parsed = JSON.parse(fs.readFileSync(locFile, 'utf-8')) as {
+      customDataDir?: string;
+    };
+    const dir = typeof parsed.customDataDir === 'string' ? parsed.customDataDir.trim() : '';
+    return dir.length > 0 ? path.resolve(dir) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCustomWorkspaceRoot(dirPath: string | null): void {
+  const locFile = getWorkspaceLocationFile();
+  fs.mkdirSync(path.dirname(locFile), { recursive: true });
+  if (!dirPath || !dirPath.trim()) {
+    if (fs.existsSync(locFile)) fs.unlinkSync(locFile);
+  } else {
+    fs.writeFileSync(
+      locFile,
+      JSON.stringify({ customDataDir: path.resolve(dirPath.trim()) }, null, 2),
+      'utf-8'
+    );
+  }
+  cachedPaths = null;
+}
+
+export function resetWorkspacePathsCache(): void {
+  cachedPaths = null;
+}
+
+export function getWorkspaceDirStatus(): {
+  dataDir: string;
+  defaultDataDir: string;
+  isCustom: boolean;
+} {
+  const defaultDataDir = path.resolve(getDefaultWorkspaceRoot());
+  const custom = readCustomWorkspaceRoot();
+  const dataDir = custom ?? defaultDataDir;
+  return {
+    dataDir,
+    defaultDataDir,
+    isCustom: Boolean(custom && path.resolve(custom) !== defaultDataDir),
+  };
+}
+
 export function getWorkspacePaths(customRoot?: string): WorkspacePaths {
   if (cachedPaths && !customRoot) return cachedPaths;
 
-  let root: string;
-  if (customRoot) {
-    root = customRoot;
-  } else if (process.env.PORTABLE_EXECUTABLE_DIR) {
-    root = path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'QuietSillData');
-  } else {
-    root = path.join(app.getPath('userData'), 'QuietSillData');
-  }
+  const root = customRoot
+    ? path.resolve(customRoot)
+    : readCustomWorkspaceRoot() ?? getDefaultWorkspaceRoot();
 
   const paths: WorkspacePaths = {
     root,
@@ -222,4 +276,62 @@ export async function restoreWorkspaceFromZip(
   }
 
   return { restoredFiles, safetySnapshotPath };
+}
+
+export function isNestedPath(parentDir: string, childDir: string): boolean {
+  const p = path.resolve(parentDir).toLowerCase();
+  const c = path.resolve(childDir).toLowerCase();
+  if (p === c) return true;
+  const rel = path.relative(p, c);
+  return Boolean(rel && !rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+export function hasExistingQuietSillData(dirPath: string): boolean {
+  const resolved = path.resolve(dirPath);
+  return (
+    fs.existsSync(path.join(resolved, '.workbench', 'workbench.sqlite')) ||
+    fs.existsSync(path.join(resolved, '.workbench', 'config.json')) ||
+    fs.existsSync(path.join(resolved, 'notes'))
+  );
+}
+
+function copyDirRecursive(
+  srcDir: string,
+  destDir: string,
+  skipNames = new Set(['.snapshots'])
+): number {
+  if (!fs.existsSync(srcDir)) return 0;
+  fs.mkdirSync(destDir, { recursive: true });
+  let count = 0;
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    if (skipNames.has(entry.name)) continue;
+    const src = path.join(srcDir, entry.name);
+    const dest = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      count += copyDirRecursive(src, dest, skipNames);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(src, dest);
+      count++;
+    }
+  }
+  return count;
+}
+
+export async function migrateWorkspaceData(
+  sourceRoot: string,
+  targetRoot: string
+): Promise<{ copiedFiles: number; safetySnapshotPath: string }> {
+  const src = path.resolve(sourceRoot);
+  const dest = path.resolve(targetRoot);
+  if (isNestedPath(src, dest) || isNestedPath(dest, src)) {
+    throw new Error('目标目录不能与当前数据目录相同或互为父子文件夹，请选择独立目录');
+  }
+
+  const srcPaths = getWorkspacePaths(src);
+  const safetyName = `QuietSill-PreMigrate-${todayYmd()}-${Date.now().toString(36)}.zip`;
+  const safetySnapshotPath = path.join(srcPaths.snapshotsDir, safetyName);
+  await createWorkspaceBackupZip(safetySnapshotPath, src);
+
+  const copiedFiles = copyDirRecursive(src, dest, new Set(['.snapshots']));
+  return { copiedFiles, safetySnapshotPath };
 }

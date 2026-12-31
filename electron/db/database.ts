@@ -50,6 +50,17 @@ export class WorkbenchDatabase {
     await this.init(this.wasmPath);
   }
 
+  async switchPath(nextDbPath: string): Promise<void> {
+    this.flush();
+    if (this.db) {
+      try {
+        this.db.close();
+      } catch {}
+    }
+    this.dbPath = nextDbPath;
+    await this.init(this.wasmPath);
+  }
+
   private migrate(): void {
     this.db.run(`
       CREATE TABLE IF NOT EXISTS checkins (

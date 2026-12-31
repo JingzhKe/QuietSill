@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import {
   Archive,
   BellOff,
+  Cloud,
   ExternalLink,
+  FolderCog,
   FolderOpen,
   History,
   Keyboard,
@@ -49,7 +51,14 @@ export const SettingsView: React.FC = () => {
   const syncFromConfig = usePomodoroStore((s) => s.syncFromConfig);
 
   const [dataDir, setDataDir] = useState('');
-  const [appVersion, setAppVersion] = useState('1.0.3');
+  const [defaultDataDir, setDefaultDataDir] = useState('');
+  const [isCustomDataDir, setIsCustomDataDir] = useState(false);
+  const [pendingDir, setPendingDir] = useState<{
+    dirPath: string;
+    hasExistingData: boolean;
+  } | null>(null);
+  const [switchingDir, setSwitchingDir] = useState(false);
+  const [appVersion, setAppVersion] = useState('1.0.6');
   const [dndText, setDndText] = useState('');
   const [zoteroPath, setZoteroPath] = useState('');
   const [shortcutInput, setShortcutInput] = useState('Alt+Space');
@@ -69,6 +78,8 @@ export const SettingsView: React.FC = () => {
       .system.getInfo()
       .then((info) => {
         setDataDir(info.dataDir);
+        setDefaultDataDir(info.defaultDataDir ?? info.dataDir);
+        setIsCustomDataDir(Boolean(info.isCustomDataDir));
         setAppVersion(info.version);
       });
     loadSnapshots();
@@ -88,6 +99,62 @@ export const SettingsView: React.FC = () => {
     const res = await getApi().system.exportBackupZip();
     if (!res.canceled && res.filePath) {
       pushToast(`整库备份已导出至：${res.filePath}`, 'success');
+    }
+  };
+
+  const handlePickWorkspaceDir = async () => {
+    const res = await getApi().system.pickWorkspaceDir();
+    if (res.canceled || !res.dirPath) return;
+    setPendingDir({
+      dirPath: res.dirPath,
+      hasExistingData: Boolean(res.hasExistingData),
+    });
+  };
+
+  const handleConfirmSwitchDir = async (mode: 'migrate' | 'use-existing') => {
+    if (!pendingDir) return;
+    setSwitchingDir(true);
+    try {
+      const res = await getApi().system.switchWorkspaceDir({
+        targetDir: pendingDir.dirPath,
+        mode,
+      });
+      if (res.ok) {
+        setPendingDir(null);
+        setDataDir(res.dataDir);
+        setIsCustomDataDir(res.isCustom);
+        pushToast(
+          mode === 'migrate'
+            ? `已迁移 ${res.copiedFiles ?? 0} 个文件至新目录（原目录已留安全快照），正在刷新...`
+            : '已切换至所选同步工作区目录，正在刷新...',
+          'success'
+        );
+        window.setTimeout(() => window.location.reload(), 900);
+      } else {
+        pushToast(res.error || '切换数据目录失败', 'error');
+      }
+    } finally {
+      setSwitchingDir(false);
+    }
+  };
+
+  const handleResetWorkspaceDir = async () => {
+    if (!window.confirm(`确定要恢复到系统默认数据目录吗？\n默认目录：${defaultDataDir}\n系统会将当前目录数据复制回默认目录。`)) {
+      return;
+    }
+    setSwitchingDir(true);
+    try {
+      const res = await getApi().system.resetWorkspaceDir('migrate');
+      if (res.ok) {
+        setDataDir(res.dataDir);
+        setIsCustomDataDir(false);
+        pushToast('已迁移并恢复至默认数据目录，正在刷新...', 'success');
+        window.setTimeout(() => window.location.reload(), 900);
+      } else {
+        pushToast(res.error || '恢复默认目录失败', 'error');
+      }
+    } finally {
+      setSwitchingDir(false);
     }
   };
 
@@ -496,12 +563,86 @@ export const SettingsView: React.FC = () => {
           </div>
         </section>
 
-        {/* Local Data & Backup */}
+        {/* Local Data, Custom Sync Folder & Backup */}
         <section className="space-y-3 rounded-2xl border border-line bg-surface-elevated p-5">
-          <div className="text-base font-bold">本地离线数据与整库备份</div>
-          <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5 font-mono text-xs text-ink-muted">
-            数据目录：{dataDir || '本地用户目录/QuietSillData'}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-base font-bold">
+              <Cloud className="h-4 w-4 text-accent" /> 本地数据目录、云盘多端同步与整库备份
+            </div>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                isCustomDataDir
+                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                  : 'bg-surface-muted text-ink-muted'
+              }`}
+            >
+              {isCustomDataDir ? '已启用自定义同步目录' : '系统默认目录'}
+            </span>
           </div>
+
+          <p className="text-xs text-ink-muted">
+            将工作区目录指向本机 <strong>OneDrive / 坚果云 / iCloud / D 盘同步文件夹</strong>，即可在多台电脑之间 100% 离线同步所有笔记、导图、流程图与待办（建议等网盘同步完成后再在另一台设备打开，避免 SQLite 冲突）。
+          </p>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3.5 py-2.5 font-mono text-xs text-ink-muted">
+            <span className="min-w-0 flex-1 truncate" title={dataDir}>
+              当前目录：{dataDir || '本地用户目录/QuietSillData'}
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5 font-sans">
+              <button
+                disabled={switchingDir}
+                onClick={() => void handlePickWorkspaceDir()}
+                className="flex items-center gap-1 rounded-lg border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs font-semibold text-accent hover:bg-accent hover:text-white disabled:opacity-50"
+              >
+                <FolderCog className="h-3.5 w-3.5" /> 更改 / 迁移目录
+              </button>
+              {isCustomDataDir && (
+                <button
+                  disabled={switchingDir}
+                  onClick={() => void handleResetWorkspaceDir()}
+                  className="rounded-lg border border-line px-2.5 py-1 text-xs text-ink-muted hover:border-accent hover:text-ink disabled:opacity-50"
+                >
+                  恢复默认
+                </button>
+              )}
+            </div>
+          </div>
+
+          {pendingDir && (
+            <div className="space-y-2.5 rounded-xl border border-accent/50 bg-accent/10 p-3.5 text-xs">
+              <div className="font-bold text-ink">
+                确认切换数据目录至：<code className="font-mono">{pendingDir.dirPath}</code>
+              </div>
+              <p className="text-ink-muted">
+                {pendingDir.hasExistingData
+                  ? '检测到该文件夹中已存在 QuietSill 工作区数据（可能是另一台电脑同步过来的）。请选择直接接入已有数据，或用当前电脑的数据覆盖迁移：'
+                  : '该目录为新目录。点击「迁移当前数据到新目录」后，系统会先在原目录留存保护快照，再安全复制全部笔记、导图、插件与数据库。'}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  disabled={switchingDir}
+                  onClick={() => void handleConfirmSwitchDir('migrate')}
+                  className="rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+                >
+                  {switchingDir ? '迁移中...' : '迁移当前全部数据到此目录'}
+                </button>
+                <button
+                  disabled={switchingDir}
+                  onClick={() => void handleConfirmSwitchDir('use-existing')}
+                  className="rounded-lg border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink hover:border-accent disabled:opacity-50"
+                >
+                  直接读取此目录已有数据（不覆盖）
+                </button>
+                <button
+                  disabled={switchingDir}
+                  onClick={() => setPendingDir(null)}
+                  className="rounded-lg px-2.5 py-1.5 text-xs text-ink-muted hover:text-ink"
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
           <div className="flex flex-wrap gap-3">
             <button
               onClick={() => void getApi().system.openDataDir()}

@@ -328,8 +328,8 @@ function setupTray(): void {
 }
 
 function registerMediaProtocol(pluginManager: PluginManager): void {
-  const paths = getWorkspacePaths();
   protocol.handle('quietsill-media', async (request) => {
+    const paths = getWorkspacePaths();
     const url = new URL(request.url);
     const bucket = url.hostname; // wallpapers | sounds | assets | pdf-doc
     const fileName = decodeURIComponent(url.pathname.replace(/^\/+/, ''));

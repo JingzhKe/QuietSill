@@ -9,8 +9,11 @@ import {
 } from '../src/modules/mindmap/markdownBridge';
 import {
   countWordsAndReadingMinutes,
+  decodeUtf8Base64,
+  detectWikiLinkTrigger,
   extractOutline,
   extractWikiLinks,
+  markdownToHtml,
 } from '../src/modules/notes/markdownCodec';
 import { computeFocusInsights } from '../src/modules/checkin/focusInsights';
 import { extractFlashcardsFromMarkdown } from '../src/modules/notes/noteConverters';
@@ -315,5 +318,22 @@ describe('QuietSill Core Modules', () => {
     expect(insights.byTask[0].percent).toBe(75);
     expect(insights.byTask[1].name).toBe('自由专注');
     expect(insights.byTask[1].percent).toBe(25);
+  });
+
+  it('detects [[ wiki-link autocomplete trigger and renders Mermaid placeholders + clickable wiki-links', () => {
+    const sample = '参考 [[文学概';
+    const t1 = detectWikiLinkTrigger(sample, sample.length);
+    expect(t1).toEqual({ query: '文学概', startIdx: 3, cursorPos: 8 });
+    expect(detectWikiLinkTrigger('已完成 [[文学概论]] 继续写', 16)).toBeNull();
+    expect(detectWikiLinkTrigger('第一行 [[未闭合\n第二行正常文字', 16)).toBeNull();
+
+    const md = '关联 [[文献综述|综述节]] 与 `[[代码内忽略]]`\n\n```mermaid\nflowchart TD\n  A["开始"] --> B["结束"]\n```';
+    const html = markdownToHtml(md);
+    expect(html).toContain('data-wikilink="文献综述"');
+    expect(html).toContain('>综述节</a>');
+    expect(html).toContain('<code>[[代码内忽略]]</code>');
+    const b64Match = html.match(/data-mermaid-b64="([^"]+)"/);
+    expect(b64Match).toBeTruthy();
+    expect(decodeUtf8Base64(b64Match![1])).toContain('A["开始"] --> B["结束"]');
   });
 });

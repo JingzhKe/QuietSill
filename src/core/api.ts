@@ -75,6 +75,9 @@ function createBrowserFallbackApi(): QuietSillAPI {
         return writeLS('config', next);
       },
       openDataDir: async () => {},
+      pickWorkspaceDir: async () => ({ canceled: true }),
+      switchWorkspaceDir: async () => ({ ok: false, dataDir: '', isCustom: false, error: '仅桌面端支持切换本地目录' }),
+      resetWorkspaceDir: async () => ({ ok: false, dataDir: '', isCustom: false, error: '仅桌面端支持切换本地目录' }),
       exportBackupZip: async () => ({ canceled: true }),
       importBackupZip: async () => ({ canceled: true }),
       listAutoSnapshots: async () => [],
@@ -100,8 +103,8 @@ function createBrowserFallbackApi(): QuietSillAPI {
       setQuickCaptureShortcut: async (accelerator) => ({ ok: true, activeShortcut: accelerator }),
       notify: async () => false,
       checkForUpdates: async () => ({
-        currentVersion: '1.0.5',
-        latestVersion: '1.0.5',
+        currentVersion: '1.0.6',
+        latestVersion: '1.0.6',
         hasUpdate: false,
         releaseName: '',
         releaseUrl: 'https://github.com/JingzhKe/QuietSill/releases',

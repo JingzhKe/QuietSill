@@ -378,10 +378,38 @@ export interface FloatingTimerPayload {
 
 export interface QuietSillAPI {
   system: {
-    getInfo: () => Promise<{ version: string; platform: string; dataDir: string }>;
+    getInfo: () => Promise<{
+      version: string;
+      platform: string;
+      dataDir: string;
+      defaultDataDir?: string;
+      isCustomDataDir?: boolean;
+    }>;
     getConfig: () => Promise<AppConfig>;
     updateConfig: (patch: Partial<AppConfig>) => Promise<AppConfig>;
     openDataDir: () => Promise<void>;
+    pickWorkspaceDir: () => Promise<{
+      canceled?: boolean;
+      dirPath?: string;
+      hasExistingData?: boolean;
+    }>;
+    switchWorkspaceDir: (input: {
+      targetDir: string;
+      mode: 'migrate' | 'use-existing';
+    }) => Promise<{
+      ok: boolean;
+      dataDir: string;
+      isCustom: boolean;
+      copiedFiles?: number;
+      error?: string;
+    }>;
+    resetWorkspaceDir: (mode: 'migrate' | 'use-existing') => Promise<{
+      ok: boolean;
+      dataDir: string;
+      isCustom: boolean;
+      copiedFiles?: number;
+      error?: string;
+    }>;
     exportBackupZip: () => Promise<{ canceled?: boolean; filePath?: string }>;
     importBackupZip: () => Promise<{
       canceled?: boolean;
